@@ -3223,10 +3223,15 @@ const Lit lit, const double weight
             << "NOTE: A weight of 0.7 for '-2' is the same as the weight of 0.3 for '2'" << endl;
         exit(-1);
     }
-    if (weight < 0.0 || weight > 1.0) {
+    if (!(weight >= 0.0 && weight <= 1.0)) { // also catches NaN
         cout << "ERROR: Weight must be between 0 and 1"
             << " You gave weight '" << weight << " to literal: '" << (lit) << "'"
             << endl;
+        exit(-1);
+    }
+    if (lit.var() >= nVarsOutside()) {
+        cout << "ERROR: Weight set for variable " << lit.var()+1
+            << " but there are only " << nVarsOutside() << " variables" << endl;
         exit(-1);
     }
     varData[lit.var()].weight = weight;

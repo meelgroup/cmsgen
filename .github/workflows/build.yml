@@ -34,11 +34,19 @@ jobs:
       run: |
         cd project
         mkdir -p build && cd build
-        cmake -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DENABLE_TESTING=OFF -DSTATICCOMPILE=${{ matrix.staticcompile }} -S ..
+        cmake -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DENABLE_TESTING=ON -DSTATICCOMPILE=${{ matrix.staticcompile }} -S ..
         cmake --build . --config ${{matrix.build_type}} -v
 
     - name: Test
-      run: ctest -C ${{ matrix.build_type }}
+      working-directory: project/build
+      run: ctest -C ${{ matrix.build_type }} --output-on-failure --no-tests=error -j4
+
+    - name: Test the Python bindings
+      if: contains(matrix.os, 'ubuntu') && matrix.staticcompile == 'OFF'
+      working-directory: project
+      run: |
+        pip install .
+        python python/tests/test_weights.py
 
     - name: Upload Artifact - Linux x86_64
       if: contains(matrix.os, 'ubuntu') && matrix.staticcompile == 'ON' && !contains(matrix.os, 'arm')
