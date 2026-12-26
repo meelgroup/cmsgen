@@ -28,7 +28,9 @@ static const unsigned chunk_limit = 148576;
 #include <limits>
 #include <string>
 #include <memory>
-#include <cmath>
+#include <cctype>
+#include <locale>
+#include <sstream>
 
 #ifdef USE_ZLIB
 #include <zlib.h>
@@ -155,28 +157,24 @@ public:
 
     inline bool parseDouble(double& ret, size_t lineNum)
     {
-        int32_t head;
-        bool rc = parseInt(head, lineNum);
-        if (!rc) {
-            return false;
-        }
-        if (value() == '.') {
+        std::string str;
+        skipWhitespace();
+        while (value() != EOF && value() != '\0' && !isspace(value())) {
+            str.push_back(value());
             advance();
-            if (value() < '0' || value() > '9') {
-                std::cerr << "PARSE ERROR! Expected a digit after the decimal point"
-                << " At line " << lineNum << std::endl;
-                return false;
-            }
-            double tail = 0;
-            double scale = 1;
-            while (value() >= '0' && value() <= '9') {
-                tail = tail*10 + (value() - '0');
-                scale *= 10;
-                advance();
-            }
-            ret = head + tail/scale;
-        } else {
-            ret = head;
+        }
+
+        // strtod() would depend on the locale of the program using the library
+        std::istringstream ss(str);
+        ss.imbue(std::locale::classic());
+        if (str.find_first_not_of("0123456789+-.eE") != std::string::npos
+            || !(ss >> ret)
+            || ss.peek() != EOF
+        ) {
+            std::cerr << "PARSE ERROR! At line " << lineNum+1
+            << " we expected a decimal number, but got: '" << str << "'"
+            << std::endl;
+            return false;
         }
         return true;
     }

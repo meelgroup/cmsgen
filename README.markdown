@@ -73,6 +73,12 @@ $ sort -n samples.out | uniq -c
 
 In other words, we got 8% samples where we had variable 1 as TRUE.
 
+Weights must be between 0 and 1, come after the `p cnf` header, and be given to
+positive literals. They can be written as `0.05`, `.05` or `5e-2`. A variable
+without a weight has weight 0.5. If the formula ties variables together (e.g. it
+forces two of them to be equal), the samples can be noticeably off from the
+weighted distribution.
+
 ## Python usage
 
 Install via pip:

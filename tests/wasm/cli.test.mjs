@@ -27,7 +27,7 @@ test("weights", async () => {
 
 test("weights are read exactly", async () => {
     for (const [weight, low, high] of [["0.05", 0.02, 0.08], ["0.005", 0, 0.02], ["0.50", 0.45, 0.55],
-        ["0.125", 0.09, 0.16], ["1.0", 1, 1], ["1", 1, 1], ["0.0", 0, 0], ["0", 0, 0]]) {
+        ["0.125", 0.09, 0.16], ["1.0", 1, 1], ["1", 1, 1], ["5e-2", 0.02, 0.08], ["0.0", 0, 0], ["0", 0, 0]]) {
         assertBetween(share(await sample(`p cnf 2 1\nw 1 ${weight}\n2 0\n`, 2000), 1), low, high);
     }
 });

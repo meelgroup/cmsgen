@@ -315,20 +315,24 @@ bool DimacsParser<C>::parseWeight(C& in)
             }
             uint32_t var = std::abs(slit)-1;
             bool sign = slit < 0;
+            if (var >= solver->nVars()) {
+                if (strict_header || var >= (1U<<28)) {
+                    cout << "ERROR: weight given on line " << lineNum+1 << " for variable " << var+1
+                    << ", but there are only " << solver->nVars() << " variables."
+                    << " Weights must come after the 'p cnf' header" << endl;
+                    exit(-1);
+                }
+                solver->new_vars(var - solver->nVars() + 1);
+            }
             Lit lit = Lit(var, sign);
             solver->set_var_weight(lit, weight);
-            //cout << "lit: " << lit << " weight: " << std::setprecision(12) << weight << endl;
-            if (weight < 0) {
-                cout << "ERROR: while definint weight, variable " << var+1 << " has is negative weight: " << weight << " -- line " << lineNum << endl;
-                exit(-1);
-            }
             return true;
         } else {
-            cout << "ERROR: weight is incorrect on line " << lineNum << endl;
+            cout << "ERROR: weight is incorrect on line " << lineNum+1 << endl;
             exit(-1);
         }
     } else {
-        cout << "ERROR: weight is not given on line " << lineNum << endl;
+        cout << "ERROR: weight is not given on line " << lineNum+1 << endl;
         exit(-1);
     }
     return true;

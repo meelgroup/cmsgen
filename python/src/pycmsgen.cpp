@@ -242,7 +242,7 @@ static PyObject* set_var_weight(Solver *self, PyObject *args, PyObject *kwds)
         return 0;
     }
 
-    if (weight < 0 || weight > 1.0) {
+    if (!(weight >= 0 && weight <= 1.0)) {
         PyErr_SetString(PyExc_ValueError, "invalid weight, it must be a non-negative value between 0 and 1, inclusive");
         return 0;
     }

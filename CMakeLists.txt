@@ -505,3 +505,9 @@ install(
     EXPORT ${CMSGEN_EXPORT_NAME}
     DESTINATION "${CMSGEN_INSTALL_CMAKE_DIR}"
 )
+
+option(ENABLE_TESTING "Build and enable the tests" OFF)
+if(ENABLE_TESTING)
+    enable_testing()
+    add_subdirectory(tests/native)
+endif()
