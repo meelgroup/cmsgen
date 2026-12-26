@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2022]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, windows-2022]
     steps:
     - uses: actions/checkout@v4
 
@@ -24,6 +24,23 @@ jobs:
     - uses: actions/upload-artifact@v4
       with:
         name: dist-wheels-${{ matrix.os }}
+        path: wheelhouse/*.whl
+        if-no-files-found: error
+
+  # Apart from the others, because these runners can take hours to become available
+  wheels-intel-mac:
+    name: Wheels on macos-15-intel
+    runs-on: macos-15-intel
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: pypa/cibuildwheel@v3.1.0
+      env:
+        CIBW_ARCHS: native
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: intel-mac-wheels
         path: wheelhouse/*.whl
         if-no-files-found: error
 
@@ -63,6 +80,26 @@ jobs:
         merge-multiple: true
 
     # Every push to master gets here, but only a new version uploads anything
+    - name: Publish
+      env:
+        TWINE_USERNAME: "__token__"
+        TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+      run: |
+        pip install twine
+        twine check dist/*
+        twine upload --skip-existing --disable-progress-bar dist/*
+
+  publish-intel-mac:
+    name: Publish Intel Mac wheels to PyPI
+    needs: [wheels-intel-mac, publish]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: intel-mac-wheels
+        path: dist
+
     - name: Publish
       env:
         TWINE_USERNAME: "__token__"
