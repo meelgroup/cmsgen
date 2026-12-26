@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pycmsgen"
-version = "6.1.1"
+version = "6.1.2"
 description = "Bindings to CMSGen, uniform-like sampler"
 keywords = ["sat", "sampling"]
 license = { file = "LICENSE.txt" }
@@ -22,3 +22,8 @@ classifiers = [
     ]
 requires-python = ">=3.5"
 readme = "python/README.md"
+
+[tool.cibuildwheel]
+build = "cp39-* cp310-* cp311-* cp312-* cp313-* cp314-*"
+skip = "*-musllinux_*"
+test-command = "python {project}/python/tests/test_weights.py"

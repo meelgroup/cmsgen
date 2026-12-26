@@ -1,0 +1,73 @@
+name: Python packages
+
+on:
+  push:
+    branches: [ "master" ]
+  pull_request:
+    branches: [ "*" ]
+
+jobs:
+  wheels:
+    name: Wheels on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2022]
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: pypa/cibuildwheel@v3.1.0
+      env:
+        CIBW_ARCHS: native
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: dist-wheels-${{ matrix.os }}
+        path: wheelhouse/*.whl
+        if-no-files-found: error
+
+  sdist:
+    name: Source package
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.13'
+
+    - name: Build, install and test
+      run: |
+        pip install build
+        python -m build --sdist
+        pip install dist/*.tar.gz
+        python python/tests/test_weights.py
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: dist-sdist
+        path: dist/*.tar.gz
+        if-no-files-found: error
+
+  publish:
+    name: Publish to PyPI
+    needs: [wheels, sdist]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: dist-*
+        path: dist
+        merge-multiple: true
+
+    # Every push to master gets here, but only a new version uploads anything
+    - name: Publish
+      env:
+        TWINE_USERNAME: "__token__"
+        TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+      run: |
+        pip install twine
+        twine check dist/*
+        twine upload --skip-existing --disable-progress-bar dist/*
