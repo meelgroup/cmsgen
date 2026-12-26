@@ -162,18 +162,27 @@ IF (ZLIB_FOUND)
 ENDIF()
 
 
-if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
-    set_target_properties(cmsgen-bin PROPERTIES
-        OUTPUT_NAME cmsgen
-        RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}
-        INSTALL_RPATH_USE_LINK_PATH TRUE
-        LINK_FLAGS "-s WASM=1 -s ALLOW_MEMORY_GROWTH=1 -s EXPORTED_RUNTIME_METHODS='[\"callMain\", \"ccall\", \"cwrap\", \"FS\", \"print\"]' -s FORCE_FILESYSTEM=1"
+set_target_properties(cmsgen-bin PROPERTIES
+    OUTPUT_NAME cmsgen
+    RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}
+    INSTALL_RPATH_USE_LINK_PATH TRUE)
+
+if(EMSCRIPTEN)
+    # Not on the library: that would force the flag on everything that links it
+    target_compile_options(cmsgen-bin PRIVATE -fexceptions)
+    target_link_options(cmsgen-bin PRIVATE
+        -fexceptions
+        -sALLOW_MEMORY_GROWTH=1
+        -sMAXIMUM_MEMORY=4GB
+        -sSTACK_SIZE=8MB
+        -sFORCE_FILESYSTEM=1
+        -sINVOKE_RUN=0
+        -sEXIT_RUNTIME=1
+        -sMODULARIZE=1
+        -sEXPORT_NAME=createCMSGen
+        -sENVIRONMENT=worker,node
+        -sEXPORTED_RUNTIME_METHODS=callMain,FS
     )
-else()
-    set_target_properties(cmsgen-bin PROPERTIES
-        OUTPUT_NAME cmsgen
-        RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}
-        INSTALL_RPATH_USE_LINK_PATH TRUE)
 endif()
 
 target_link_libraries(cmsgen-bin ${cmsgen_exec_link_libs})

@@ -12,6 +12,15 @@ reference our [FMCAD'21
 paper](https://meelgroup.github.io/files/publications/fmcad21_shakuni.pdf)
 (bibtex [here](https://meelgroup.github.io/publication/fmcad21/cite.bib)).
 
+## Try it in your browser
+CMSGen runs in the browser, compiled to WebAssembly:
+**<https://meelgroup.github.io/cmsgen/>**. To build that page locally, with
+[Emscripten](https://emscripten.org/) in your `PATH`:
+```shell
+./scripts/build_emscripten.sh
+python3 -m http.server -d html
+```
+
 ## Obtaining CMSGen
 Easiest way to run CMSGen is to use one of our [released
 binaries](https://github.com/meelgroup/cmsgen/releases). We support all major
@@ -33,9 +42,6 @@ make
 sudo make install
 sudo ldconfig
 ```
-
-You can even run CMSGen from within your browser from
-[here](https://www.msoos.org/cmsgen/).
 
 ## Command-line usage
 Let's take a DIMACS CNF file `input.cnf`. To get 50 uniform-like samples, run:
