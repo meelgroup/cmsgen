@@ -1,265 +1,83 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta http-equiv="X-UA-Compatible" content="IE=edge">
-<meta name="description" content="CMSGen Uniform-like sampler your browser">
-<meta name="keywords" content="CMSGen, Uniform-Like sampling, WebAssembly, JavaScript, Emscripten">
-<meta name="author" content="Mate Soos">
-<meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Sample satisfying assignments of a CNF formula, uniformly or weighted, in your browser with CMSGen">
+    <meta name="color-scheme" content="light dark">
     <title>CMSGen in your browser</title>
-    <style>
-        body {
-            font-family: Arial, sans-serif;
-            max-width: 800px;
-            margin: 0 auto;
-            padding: 20px;
-            line-height: 1.6;
-        }
-        .container {
-            display: flex;
-            flex-direction: column;
-            gap: 20px;
-        }
-        textarea {
-            width: 100%;
-            height: 200px;
-            padding: 10px;
-            box-sizing: border-box;
-            font-family: monospace;
-            border: 1px solid #ddd;
-            border-radius: 4px;
-        }
-        button {
-            padding: 10px 15px;
-            background-color: #4CAF50;
-            color: white;
-            border: none;
-            border-radius: 4px;
-            cursor: pointer;
-            font-size: 16px;
-            transition: background-color 0.3s;
-        }
-        button:hover {
-            background-color: #45a049;
-        }
-        button:disabled {
-            background-color: #cccccc;
-            cursor: not-allowed;
-        }
-        #output {
-            border: 1px solid #ddd;
-            padding: 15px;
-            min-height: 50px;
-            white-space: pre-wrap;
-            background-color: #f9f9f9;
-            border-radius: 4px;
-            font-family: monospace;
-            overflow-y: auto;
-            max-height: 100px;
-        }
-        #samples {
-            border: 1px solid #ddd;
-            padding: 15px;
-            min-height: 50px;
-            white-space: pre-wrap;
-            background-color: #f9f9f9;
-            border-radius: 4px;
-            font-family: monospace;
-            overflow-y: auto;
-        }
-        .status {
-            font-style: italic;
-            color: #666;
-            margin-left: 10px;
-        }
-        label {
-            font-weight: bold;
-            display: block;
-            margin-bottom: 5px;
-        }
-        .progress-container {
-            width: 100%;
-            background-color: #f1f1f1;
-            border-radius: 4px;
-            margin-top: 10px;
-        }
-        #progress-bar {
-            height: 10px;
-            background-color: #4CAF50;
-            border-radius: 4px;
-            width: 0%;
-            transition: width 0.3s;
-        }
-    </style>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%234b4fa8'/><g fill='white'><circle cx='10' cy='10' r='3'/><circle cx='22' cy='10' r='3'/><circle cx='16' cy='16' r='3'/><circle cx='10' cy='22' r='3'/><circle cx='22' cy='22' r='3'/></g></svg>">
+    <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <div class="container">
-        <h1>CMSGen Uniform-like Sampler in Your Browser</h1>
-        <div>Copy your CNF formula in the input box below and click "Run
-            cmsgen.js" to run the CMSGen in your browser. The output will be
-            displayed below the input box.  Format description is available <a
-        href="https://jix.github.io/varisat/manual/0.2.0/formats/dimacs.html">here</a></div>
+<header>
+    <h1>CMSGen</h1>
+    <p>A fast, weighted, uniform-like sampler for the solutions of a CNF formula.
+       It all runs in your browser: your input never leaves this page.</p>
+    <nav>
+        <a href="https://github.com/meelgroup/cmsgen">GitHub</a>
+        <a href="https://github.com/meelgroup/cmsgen/releases">Native binaries</a>
+        <a href="https://pypi.org/project/pycmsgen/">Python package</a>
+        <a href="https://meelgroup.github.io/files/publications/fmcad21_shakuni.pdf">Paper</a>
+    </nav>
+</header>
 
-        <div>
-            <label for="input-content">CNF:</label>
-            <textarea id="input-content">p cnf 3 2
-1 2 0
--3 -1 -2 0
-</textarea>
+<main>
+    <section class="panel" aria-labelledby="input-title">
+        <div class="bar">
+            <h2 id="input-title">Input</h2>
+            <label class="inline">Example
+                <select id="example"></select>
+            </label>
+            <button type="button" id="open">Open file…</button>
+            <input type="file" id="file" accept=".cnf,.dimacs,.txt" hidden>
         </div>
+        <textarea id="input" spellcheck="false" autocomplete="off" autocapitalize="off" aria-labelledby="input-title"></textarea>
+        <details>
+            <summary>Input format</summary>
+            <p>DIMACS CNF: a <code>p cnf VARIABLES CLAUSES</code> header, then one clause per line, ending
+               in <code>0</code>. <code>1 -2 0</code> means x1&nbsp;∨&nbsp;¬x2. A line starting with
+               <code>x</code> is an XOR: <code>x1 2 0</code> means x1&nbsp;⊕&nbsp;x2&nbsp;=&nbsp;1.
+               <code>w 1 0.1</code> makes variable 1 true with weight 0.1; without a weight it is 0.5.
+               Lines starting with <code>c</code> are comments.</p>
+        </details>
 
-        <div>
-            <button id="run-button">Run cmsgen.js</button>
-            <button id="cancel-button">Cancel</button>
-            <span id="status" class="status">Loading WebAssembly module...</span>
-            <div class="progress-container">
-                <div id="progress-bar"></div>
+        <div class="controls">
+            <label class="inline">Samples
+                <input type="number" id="samples" class="number" min="1" max="1000000" value="500">
+            </label>
+            <label class="inline">Seed
+                <input type="number" id="seed" class="number" min="0" max="2147483647" value="0">
+            </label>
+            <button type="button" id="run" class="primary" title="Ctrl+Enter">Run</button>
+            <button type="button" id="stop" disabled>Stop</button>
+        </div>
+    </section>
+
+    <section class="panel" aria-label="Result">
+        <div class="bar">
+            <div role="tablist" aria-label="Output">
+                <button type="button" role="tab" id="tab-distinct" aria-controls="view" data-tab="distinct">Distribution</button>
+                <button type="button" role="tab" id="tab-variables" aria-controls="view" data-tab="variables">Variables</button>
+                <button type="button" role="tab" id="tab-samples" aria-controls="view" data-tab="samples">Samples</button>
+                <button type="button" role="tab" id="tab-log" aria-controls="view" data-tab="log">Log</button>
             </div>
+            <span id="status" role="status"></span>
         </div>
-
-        <div>
-            <label for="output">Output:</label>
-            <div id="output">Ready - enter your input and click "Run cmsgen.js"</div>
+        <div id="view" role="tabpanel" tabindex="0"></div>
+        <div class="bar end">
+            <button type="button" id="copy">Copy</button>
+            <button type="button" id="download">Download</button>
         </div>
-        <div>
-            <label for="samples">Samples:</label>
-            <div id="samples">Samples will be shown here</div>
-        </div>
-    </div>
+    </section>
+</main>
 
-    <script>
-        // Main thread Module configuration
-        var Module = {
-            noInitialRun: true,
-            stdin: function() { return null; },
-            onRuntimeInitialized: function() {
-                document.getElementById('status').textContent = 'Ready';
-                document.getElementById('run-button').disabled = false;
-            }
-        };
+<footer>
+    CMSGen gives no guarantee that its samples follow the desired distribution. If you need one, use
+    <a href="https://github.com/meelgroup/unigen">UniGen</a>. The browser version is limited to
+    4&nbsp;GB of memory: for large formulas, use the native binaries.
+</footer>
 
-        // Create worker with proper WASM loading
-        function createEmscriptenWorker() {
-            const workerCode = `
-                var Module = {
-                    noInitialRun: true,
-                    stdin: function() { return null; },
-                    print: function(text) {
-                        postMessage({ type: 'output', content: text });
-                    },
-                    printErr: function(text) {
-                        console.error('Error:', text);
-                        //postMessage({ type: 'output', content: 'ERROR: ' + text });
-                    },
-                    onRuntimeInitialized: function() {
-                        postMessage({ type: 'ready' });
-                    },
-                    locateFile: function(path) {
-                        console.log('Locating file:', path);
-                        // Resolve correct path for WASM file
-                        if (path.endsWith('.wasm')) {
-                            return self.workerOptions.wasmPath || 'cmsgen.wasm';
-                        }
-                        return path;
-                    }
-                };
-
-                // This will be replaced by the Emscripten-generated code
-                var wasmBinary;
-
-                onmessage = function(e) {
-                    if (e.data.type === 'init') {
-                        console.log('Initializing worker with options:', e.data.options);
-                        self.workerOptions = e.data.options;
-                        importScripts(e.data.options.jsPath);
-                    }
-                    else if (e.data.type === 'run') {
-                        try {
-                            console.log('Running with args:', e.data.args);
-                            Module.FS.writeFile('/input.cnf', e.data.input);
-                            Module.FS.writeFile('/output.cnf', '');
-                            Module.callMain(['--samplefile', '/output.cnf', '/input.cnf']);
-                            var fileContent = Module.FS.readFile('/output.cnf', { encoding: 'utf8' });
-                            postMessage({ type: 'done', content: fileContent });
-                        } catch (e) {
-                            postMessage({ type: 'error', content: e.toString() });
-                        }
-                    }
-                };
-            `;
-
-            const blob = new Blob([workerCode], { type: 'application/javascript' });
-            return URL.createObjectURL(blob);
-        }
-
-        // Main execution logic
-        document.getElementById('run-button').addEventListener('click', async function() {
-            const inputContent = document.getElementById('input-content').value;
-            const outputDiv = document.getElementById('output');
-
-            if (!inputContent.trim()) {
-                outputDiv.textContent = 'Error: Please enter input content';
-                return;
-            }
-
-            outputDiv.textContent = 'Initializing...\n';
-            document.getElementById('run-button').disabled = true;
-            document.getElementById('status').textContent = 'Running...';
-
-            // Get absolute URL for WASM file
-            const wasmPath = new URL('cmsgen.wasm', window.location.href).href;
-            const jsPath = new URL('cmsgen.js', window.location.href).href;
-            const workerUrl = createEmscriptenWorker();
-            const worker = new Worker(workerUrl);
-
-            worker.onmessage = function(e) {
-                switch (e.data.type) {
-                    case 'output':
-                        console.log('Output:', e.data.content);
-                        outputDiv.textContent += e.data.content + '\n';
-                        outputDiv.scrollTop = outputDiv.scrollHeight;
-                        break;
-                    case 'ready':
-                        //console.log('ready. Sending input:', inputContent);
-                        worker.postMessage({
-                            type: 'run',
-                            input: inputContent
-                        });
-                        break;
-                    case 'done':
-                        document.getElementById('status').textContent = 'Completed';
-                        document.getElementById('run-button').disabled = false;
-                        console.log('Output:', e.data.content);
-                        var formattedContent = e.data.content.replace(/\n/g, '<br>');
-                        document.getElementById('samples').innerHTML = formattedContent;
-                        worker.terminate();
-                        URL.revokeObjectURL(workerUrl);
-                        break;
-                    case 'error':
-                        outputDiv.textContent += 'Error: ' + e.data.content + '\n';
-                        document.getElementById('status').textContent = 'Failed';
-                        document.getElementById('run-button').disabled = false;
-                        worker.terminate();
-                        URL.revokeObjectURL(workerUrl);
-                        break;
-                }
-            };
-
-            // Initialize worker with proper paths
-            worker.postMessage({
-                type: 'init',
-                options: {
-                    jsPath: jsPath,
-                    wasmPath: wasmPath
-                }
-            });
-        });
-
-        // Load cmsgen.js in main thread
-        const script = document.createElement('script');
-        script.src = 'cmsgen.js';
-        document.body.appendChild(script);
-    </script>
+<script src="app.js"></script>
 </body>
 </html>

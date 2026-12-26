@@ -162,13 +162,19 @@ public:
         }
         if (value() == '.') {
             advance();
-            int64_t tail;
-            rc = parseInt<int64_t>(tail, lineNum);
-            if (!rc) {
+            if (value() < '0' || value() > '9') {
+                std::cerr << "PARSE ERROR! Expected a digit after the decimal point"
+                << " At line " << lineNum << std::endl;
                 return false;
             }
-            uint32_t num_10s = std::floor(std::log10(tail));
-            ret = head + tail/std::pow(10, num_10s+1);
+            double tail = 0;
+            double scale = 1;
+            while (value() >= '0' && value() <= '9') {
+                tail = tail*10 + (value() - '0');
+                scale *= 10;
+                advance();
+            }
+            ret = head + tail/scale;
         } else {
             ret = head;
         }

@@ -1,9 +1,12 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# Builds html/cmsgen.{js,wasm}. Needs emcc in PATH. Also installs to $EMINSTALL if that is set.
+set -euo pipefail
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BUILD="$REPO/build-wasm"
 
-set -e
-rm -rf cm* CM* lib* cryptomini* Testing* tests* pycryptosat include tests utils Make*
-emcmake cmake -DCMAKE_INSTALL_PREFIX=$EMINSTALL -DENABLE_TESTING=OFF ..
-emmake make -j26
-emmake make install
-cp cmsgen.wasm ../html
-cp $EMINSTALL/bin/cmsgen.js ../html
+embuilder build sysroot zlib
+emcmake cmake -S "$REPO" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+    ${EMINSTALL:+-DCMAKE_INSTALL_PREFIX="$EMINSTALL"}
+cmake --build "$BUILD" -j"$(nproc)"
+cp "$BUILD"/cmsgen.{js,wasm} "$REPO/html/"
+if [ -n "${EMINSTALL:-}" ]; then cmake --install "$BUILD"; fi

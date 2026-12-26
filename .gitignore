@@ -28,5 +28,6 @@ docs/
 dist/
 compile_commands.json
 matt_flatt
-html/*.js
-html/*.wasm
+html/cmsgen.js
+html/cmsgen.wasm
+build-wasm/
