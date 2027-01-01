@@ -168,6 +168,10 @@ class Searcher : public PropEngine
         double log_decision_prob = 0; //of the decisions that led to the last model
         vector<Lit> model_decisions; //outer numbering
         bool must_sort_guided_order = true;
+        bool had_conflict = false; //since the first decision
+        uint32_t num_tries = 0;
+        uint32_t tries_limit = 1024;
+        bool use_learnt = false;
         void learn_from_decisions(const vector<Lit>& decisions, double prob);
         void new_var(const bool bva, const uint32_t orig_outer) override;
         void new_vars(const size_t n) override;
@@ -454,12 +458,18 @@ inline bool Searcher::pick_polarity(const uint32_t var)
             double rnd = unif_dbl(mtrand);
             VarData& vd = varData[var];
             double prob = vd.weight;
+            double learnt = prob;
             if (conf.resample > 1 && prob > 0 && prob < 1) {
-                const double learnt = (vd.fair_true + 4*prob)/(vd.fair_decided + 4);
-                prob = 0.95*learnt + 0.05*prob;
+                if (decisionLevel() <= assumptions.size()) {
+                    use_learnt = unif_dbl(mtrand) < 0.5;
+                }
+                learnt = 0.95*(vd.fair_true + 4*prob)/(vd.fair_decided + 4) + 0.05*prob;
+                if (use_learnt) {
+                    prob = learnt;
+                }
             }
             const bool ret = rnd < prob;
-            vd.decision_prob = ret ? prob : 1-prob;
+            vd.learnt_prob = ret ? learnt : 1-learnt;
             return ret;
         }
 

@@ -843,6 +843,7 @@ lbool Solver::solve_with_assumptions(
         return solve_once(_assumptions, only_sampling_solution);
     }
 
+    const uint32_t num = num_candidates();
     const auto max_confl = conf.max_confl;
     const auto max_time = conf.maxTime;
     std::uniform_real_distribution<double> unif_dbl(0.0, 1.0);
@@ -850,10 +851,11 @@ lbool Solver::solve_with_assumptions(
     vector<std::pair<double, vector<Lit>>> candidates;
     double log_sum = 0;
     must_sort_guided_order = true;
-    const uint32_t num = num_candidates();
     for (uint32_t i = 0; i < num; i++) {
         conf.max_confl = max_confl;
         conf.maxTime = max_time;
+        num_tries = 0;
+        had_conflict = false;
         const lbool ret = solve_once(_assumptions, only_sampling_solution);
         if (ret != l_True) {
             if (i == 0) {
@@ -861,6 +863,7 @@ lbool Solver::solve_with_assumptions(
             }
             break;
         }
+        tries_limit = num_tries < tries_limit ? std::min(tries_limit*2, conf.max_tries) : std::max(tries_limit/2, 8U);
         const double log_w = log_model_weight() - log_decision_prob;
         const double top = i == 0 ? log_w : std::max(log_sum, log_w);
         log_sum = i == 0 ? log_w : top + std::log(std::exp(log_sum-top) + std::exp(log_w-top));

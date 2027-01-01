@@ -25,7 +25,6 @@ THE SOFTWARE.
 
 #include <string>
 #include <vector>
-#include <cstdlib>
 #include <cassert>
 #include "constants.h"
 #include "solvertypesmini.h"
@@ -166,6 +165,7 @@ class DLL_PUBLIC SolverConf
         int      broken_glue_restart;
         int      fixed_restart_num_confl;
         uint32_t resample = 16;
+        uint32_t max_tries = 1024; //to find a candidate without a conflict
         uint32_t max_resample_mult = 16; //on CNFs that need it, use up to this many times more
         double   local_glue_multiplier; //how much more glue-based restarts relative to geom
         unsigned  shortTermHistorySize; ///< Rolling avg. glue window size

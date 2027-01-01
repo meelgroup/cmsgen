@@ -45,7 +45,7 @@ struct VarData
     float fair_decided = 0;
     float fair_true = 0;
 
-    double decision_prob = 1; //of the polarity it was last decided to
+    double learnt_prob = 1; //of the polarity it was last decided to, if it is picked as learnt
 
     //Reason this got propagated. NULL means decision/toplevel
     PropBy reason = PropBy();

@@ -766,6 +766,7 @@ lbool Searcher::search()
                 var_decay_vsids += 0.01;
             }
             props_to_count = false;
+            had_conflict = true;
             print_restart_stat();
             hist.trailDepthHistLonger.push(trail.size());
             if (!handle_conflict<false>(confl)) {
@@ -825,6 +826,17 @@ lbool Searcher::search()
 template<bool update_bogoprops>
 lbool Searcher::new_decision()
 {
+    // Conflict analysis repairs bad decisions, so their solution is more likely than what log_decision_prob says.
+    // Without a conflict it is exact, and the learnt clauses make that more likely in the next try.
+    if (had_conflict && conf.resample > 1 && num_tries < tries_limit) {
+        had_conflict = false;
+        num_tries++;
+        if (decisionLevel() > 0) {
+            cancelUntil<true, false>(0);
+            return l_Undef;
+        }
+    }
+
     Lit next = lit_Undef;
     while (decisionLevel() < assumptions.size()) {
         // Perform user provided assumption:
@@ -1499,13 +1511,18 @@ void Searcher::finish_up_solve(const lbool status)
         check_order_heap_sanity();
         #endif
         model = assigns;
-        log_decision_prob = 0;
+        double log_learnt = 0;
+        double log_plain = 0;
         model_decisions.clear();
         for (size_t i = assumptions.size(); i < trail_lim.size(); i++) {
             const Lit l = trail[trail_lim[i]];
-            log_decision_prob += std::log(std::max(varData[l.var()].decision_prob, 1e-300));
+            log_learnt += std::log(std::max(varData[l.var()].learnt_prob, 1e-300));
+            log_plain += log_lit_weight(l);
             model_decisions.push_back(map_inter_to_outer(l));
         }
+        // Half of the candidates ignore what was learnt, so solutions that it makes very unlikely still turn up
+        const double top = std::max(log_learnt, log_plain);
+        log_decision_prob = top + std::log((std::exp(log_learnt-top) + std::exp(log_plain-top))/2);
 
         cancelUntil(0);
         } else if (status == l_False) {
