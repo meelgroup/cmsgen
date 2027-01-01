@@ -132,6 +132,17 @@ class CLI(unittest.TestCase):
         self.assertEqual(runs[0], runs[1])
         self.assertNotEqual(runs[0], runs[2])
 
+    def test_options_after_the_file(self):
+        path, out = (os.path.join(self.dir, f) for f in ("in.cnf", "out"))
+        with open(path, "w") as f:
+            f.write("p cnf 1 1\n1 0\n")
+        r = subprocess.run([BIN, path, "--samples", "3", "--samplefile", out], stdout=subprocess.PIPE, timeout=100)
+        self.assertEqual(r.returncode, 10, r.stdout)
+        with open(out) as f:
+            self.assertEqual(f.read().splitlines(), ["1 0"] * 3)
+        r = subprocess.run([BIN, path, path], stdout=subprocess.PIPE, timeout=100)
+        self.assertNotIn(r.returncode, (0, 10))
+
     def test_unsatisfiable(self):
         code, log, samples = self.cmsgen("p cnf 1 2\n1 0\n-1 0\n")
         self.assertEqual((code, samples), (20, []), log)
