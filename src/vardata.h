@@ -42,9 +42,6 @@ struct VarData
 
     lbool assumption = l_Undef;
 
-    ///Whether var has been eliminated (var-elim, different component, etc.)
-    Removed removed = Removed::none;
-
     ///The preferred polarity of each variable.
     bool polarity = false;
     bool is_bva = false;

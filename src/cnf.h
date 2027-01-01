@@ -36,7 +36,6 @@ THE SOFTWARE.
 #include "drat.h"
 #include "clauseallocator.h"
 #include "varupdatehelper.h"
-#include "simplefile.h"
 #include "gausswatched.h"
 #include "xor.h"
 
@@ -302,8 +301,6 @@ protected:
     vector<lbool> map_back_to_without_bva(const vector<lbool>& val) const;
     vector<lbool> assigns;
 
-    void save_state(SimpleOutFile& f) const;
-    void load_state(SimpleInFile& f);
     vector<uint32_t> outerToInterMain;
     vector<uint32_t> interToOuterMain;
 
@@ -589,7 +586,6 @@ void CNF::clean_xor_no_prop(T& ps, bool& rhs)
             //Add and remember as last one to have been added
             ps[j++] = p = ps[i];
 
-            assert(varData[p.var()].removed != Removed::elimed);
         } else {
             //modify rhs instead of adding
             rhs ^= value(ps[i]) == l_True;
@@ -619,7 +615,6 @@ void CNF::clean_xor_vars_no_prop(T& ps, bool& rhs)
             //Add and remember as last one to have been added
             ps[j++] = p = ps[i];
 
-            assert(varData[p].removed != Removed::elimed);
         } else {
             //modify rhs instead of adding
             rhs ^= value(ps[i]) == l_True;

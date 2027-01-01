@@ -356,41 +356,6 @@ size_t CNF::mem_used() const
     return mem;
 }
 
-void CNF::save_state(SimpleOutFile& f) const
-{
-    /*assert(!seen.empty());
-    assert(!varData.empty());
-    assert(watches.size() != 0);*/
-
-    f.put_vector(interToOuterMain);
-    f.put_vector(outerToInterMain);
-
-    f.put_vector(assigns);
-    f.put_vector(varData);
-    f.put_uint32_t(minNumVars);
-    f.put_uint32_t(num_bva_vars);
-    f.put_uint32_t(ok);
-}
-
-void CNF::load_state(SimpleInFile& f)
-{
-    assert(seen.empty());
-    assert(varData.empty());
-    assert(watches.size() == 0);
-
-    f.get_vector(interToOuterMain);
-    f.get_vector(outerToInterMain);
-    build_outer_to_without_bva_map();
-
-    f.get_vector(assigns);
-    f.get_vector(varData);
-    minNumVars = f.get_uint32_t();
-    num_bva_vars = f.get_uint32_t();
-    ok = f.get_uint32_t();
-
-    watches.resize(nVars()*2);
-}
-
 
 void CNF::test_all_clause_attached() const
 {
@@ -585,14 +550,12 @@ void CNF::check_watchlist(watch_subarray_const ws) const
         const Clause& c = *cl_alloc.ptr(offs);
         Lit blockedLit = w.getBlockedLit();
         /*cout << "Clause " << c << " blocked lit:  "<< blockedLit << " val: " << value(blockedLit)
-        << " blocked removed:" << !(varData[blockedLit.var()].removed == Removed::none)
         << " cl satisfied: " << satisfied_cl(&c)
         << endl;*/
         assert(blockedLit.var() < nVars());
 
-        if (varData[blockedLit.var()].removed == Removed::none
-            //0-level FALSE --> clause cleaner removed it from clause, that's OK
-            && value(blockedLit) != l_False
+        if (//0-level FALSE --> clause cleaner removed it from clause, that's OK
+            value(blockedLit) != l_False
             && !satisfied_cl(c)
         ) {
             bool found = false;

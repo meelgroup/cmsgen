@@ -51,7 +51,6 @@ class OccSimplifier;
 class DistillerLong;
 class DistillerLongWithImpl;
 class StrImplWImplStamp;
-class SolutionExtender;
 class SubsumeStrengthen;
 class SubsumeImplicit;
 class ReduceDB;
@@ -86,9 +85,7 @@ class Solver : public Searcher
         lbool full_model_value (const Lit p) const;  ///<Found model value for lit
         lbool full_model_value (const uint32_t p) const;  ///<Found model value for var
         const vector<lbool>& get_model() const;
-        const vector<Lit>& get_decisions_reaching_model() const;
         const vector<Lit>& get_final_conflict() const;
-        bool get_decision_reaching_valid() const;
 
         //get learnt clauses
 
@@ -111,8 +108,6 @@ class Solver : public Searcher
         const BinTriStats& getBinTriStats() const;
         size_t   get_num_long_irred_cls() const;
         size_t   get_num_long_red_cls() const;
-        size_t get_num_vars_elimed() const;
-        uint32_t num_active_vars() const;
         uint64_t print_watch_mem_used(uint64_t totalMem) const;
         const SolveStats& get_solve_stats() const;
         const SearchStats& get_stats() const;
@@ -221,11 +216,6 @@ class Solver : public Searcher
         bool check_assumptions_contradict_foced_assignement() const;
 
 
-        //if set to TRUE, a clause has been removed during add_clause_int
-        //that contained "lit, ~lit". So "lit" must be set to a value
-        //Contains _outer_ variables
-        vector<bool> undef_must_set_vars;
-
         //Deleting clauses with free
         void free_cl(Clause* cl);
         void free_cl(ClOffset offs);
@@ -247,8 +237,6 @@ class Solver : public Searcher
         vector<Lit> finalCl_tmp;
         bool sort_and_clean_clause(
             vector<Lit>& ps
-            , const vector<Lit>& origCl
-            , const bool red
             , const bool sorted = false
         );
 
@@ -296,7 +284,7 @@ class Solver : public Searcher
         mutable std::vector<Lit> tmpCl;
         mutable std::vector<uint32_t> tmpXor;
 
-        void free_unused_watches();
+        void consolidate_watches_if_needed();
         uint64_t last_full_watch_consolidate = 0;
 
         /////////////////////////////
@@ -442,11 +430,6 @@ inline const vector<lbool>& Solver::get_model() const
     return model;
 }
 
-inline const vector<Lit>& Solver::get_decisions_reaching_model() const
-{
-    return decisions_reaching_model;
-}
-
 inline const vector<Lit>& Solver::get_final_conflict() const
 {
     return conflict;
@@ -482,11 +465,6 @@ inline lbool Solver::model_value (const uint32_t p) const
 inline void Solver::testing_set_solver_not_fresh()
 {
     fresh_solver = false;
-}
-
-inline bool Solver::get_decision_reaching_valid() const
-{
-    return decisions_reaching_model_valid;
 }
 
 inline void Solver::free_cl(Clause* cl)

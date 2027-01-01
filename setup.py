@@ -62,7 +62,6 @@ def gen_modules(version):
                    "src/reducedb.cpp",
                    "src/searcher.cpp",
                    "src/searchstats.cpp",
-                   "src/solutionextender.cpp",
                    "src/solverconf.cpp",
                    "src/solver.cpp",
                    "src/str_impl_w_impl_stamp.cpp",

@@ -71,8 +71,6 @@ Searcher::Searcher(const SolverConf *_conf, Solver* _solver, std::atomic<bool>* 
     step_size = solver->conf.orig_step_size;
 
     var_inc_vsids = conf.var_inc_vsids_start;
-    more_red_minim_limit_binary_actual = conf.more_red_minim_limit_binary;
-    more_red_minim_limit_cache_actual = conf.more_red_minim_limit_cache;
     mtrand.seed(conf.origSeed);
     hist.setSize(conf.shortTermHistorySize, conf.blocking_restart_trail_hist_length);
     cur_max_temp_red_lev2_cls = conf.max_temp_lev2_learnt_clauses;
@@ -130,8 +128,6 @@ inline void Searcher::add_lit_to_learnt(
     const Lit lit
 ) {
     const uint32_t var = lit.var();
-    assert(varData[var].removed == Removed::none);
-
     //If var is at level 0, don't do anything with it, just skip
     if (seen[var] || varData[var].level == 0) {
         return;
@@ -141,123 +137,12 @@ inline void Searcher::add_lit_to_learnt(
     if (!update_bogoprops) {
         bump_vsids_var_act<update_bogoprops>(var, 0.5);
         implied_by_learnts.push_back(var);
-
-        if (conf.doOTFSubsume) {
-            tmp_learnt_clause_size++;
-            seen2[lit.toInt()] = 1;
-            tmp_learnt_clause_abst |= abst_var(lit.var());
-        }
     }
 
     if (varData[var].level >= decisionLevel()) {
         pathC++;
     } else {
         learnt_clause.push_back(lit);
-    }
-}
-
-inline void Searcher::recursiveConfClauseMin()
-{
-    uint32_t abstract_level = 0;
-    for (size_t i = 1; i < learnt_clause.size(); i++) {
-        //(maintain an abstraction of levels involved in conflict)
-        abstract_level |= abstractLevel(learnt_clause[i].var());
-    }
-
-    size_t i, j;
-    for (i = j = 1; i < learnt_clause.size(); i++) {
-        if (varData[learnt_clause[i].var()].reason.isNULL()
-            || !litRedundant(learnt_clause[i], abstract_level)
-        ) {
-            learnt_clause[j++] = learnt_clause[i];
-        }
-    }
-    learnt_clause.resize(j);
-}
-
-void Searcher::create_otf_subsuming_implicit_clause(const Clause& cl)
-{
-    OTFClause newCl;
-    newCl.size = 0;
-    for(const Lit
-        *it = cl.begin(), *end = cl.end()
-        ; it != end
-        ; ++it
-    ) {
-        if (seen2[it->toInt()]) {
-            assert(newCl.size < 3);
-            newCl.lits[newCl.size] = *it;
-            newCl.size++;
-        }
-    }
-    otf_subsuming_short_cls.push_back(newCl);
-    if (conf.verbosity >= 6) {
-        cout << "New implicit clause that subsumes a long clause:";
-        for(unsigned  i = 0; i < newCl.size; i++) {
-            cout
-            << newCl.lits[i] << " ";
-        }
-        cout  << endl;
-    }
-
-    if (drat->enabled() || solver->conf.simulate_drat) {
-        *drat << add;
-        for(unsigned  i = 0; i < newCl.size; i++) {
-            *drat << newCl.lits[i];
-        }
-        *drat << fin;
-    }
-
-    stats.otfSubsumed++;
-    stats.otfSubsumedImplicit++;
-    stats.otfSubsumedRed += cl.red();
-    stats.otfSubsumedLitsGained += cl.size() - newCl.size;
-}
-
-void Searcher::create_otf_subsuming_long_clause(
-    Clause& cl
-    , const ClOffset offset
-) {
-    (*solver->drat) << deldelay << cl << fin;
-    solver->detachClause(cl, false);
-    stats.otfSubsumed++;
-    stats.otfSubsumedLong++;
-    stats.otfSubsumedRed += cl.red();
-    stats.otfSubsumedLitsGained += cl.size() - tmp_learnt_clause_size;
-
-    size_t i = 0;
-    size_t i2 = 0;
-    for (; i < cl.size(); i++) {
-        if (seen2[cl[i].toInt()]) {
-            cl[i2++] = cl[i];
-        }
-    }
-    cl.shrink(i-i2);
-    assert(cl.size() == tmp_learnt_clause_size);
-    if (conf.verbosity >= 6) {
-        cout
-        << "New smaller clause OTF:" << cl << endl;
-    }
-    *drat << add << cl
-    << fin << findelay;
-    otf_subsuming_long_cls.push_back(offset);
-}
-
-void Searcher::check_otf_subsume(const ClOffset offset, Clause& cl)
-{
-    size_t num_lits_from_cl = 0;
-    for (const Lit lit: cl) {
-        if (seen2[lit.toInt()]) {
-            num_lits_from_cl++;
-        }
-    }
-    if (num_lits_from_cl != tmp_learnt_clause_size)
-        return;
-
-    if (num_lits_from_cl <= 2) {
-        create_otf_subsuming_implicit_clause(cl);
-    } else {
-        create_otf_subsuming_long_clause(cl, offset);
     }
 }
 
@@ -470,17 +355,8 @@ inline void Searcher::minimize_learnt_clause()
     const size_t origSize = learnt_clause.size();
 
     toClear = learnt_clause;
-    if (conf.doRecursiveMinim) {
-        recursiveConfClauseMin();
-    } else {
-        normalClMinim();
-    }
+    normalClMinim();
     for (const Lit lit: toClear) {
-        if (!update_bogoprops
-            && conf.doOTFSubsume
-        ) {
-            seen2[lit.toInt()] = 0;
-        }
         seen[lit.var()] = 0;
     }
     toClear.clear();
@@ -561,12 +437,11 @@ size_t Searcher::find_backtrack_level_of_learnt()
 }
 
 template<bool update_bogoprops>
-inline Clause* Searcher::create_learnt_clause(PropBy confl)
+inline void Searcher::create_learnt_clause(PropBy confl)
 {
     pathC = 0;
     int index = trail.size() - 1;
     Lit p = lit_Undef;
-    Clause* last_resolved_cl = NULL;
 
     learnt_clause.push_back(lit_Undef); //make space for ~p
     do {
@@ -574,47 +449,13 @@ inline Clause* Searcher::create_learnt_clause(PropBy confl)
         cout << "p is: " << p << endl;
         #endif
 
-        //This is for OTF subsumption ("OTF clause improvement" by Han&Somezi)
-        //~p is essentially popped from the temporary learnt clause
-        if (p != lit_Undef) {
-            if (!update_bogoprops && conf.doOTFSubsume) {
-                tmp_learnt_clause_size--;
-                assert(seen2[(~p).toInt()] == 1);
-                seen2[(~p).toInt()] = 0;
-            }
-
-            //We MUST under-estimate
-            tmp_learnt_clause_abst &= ~(abst_var((~p).var()));
-        }
-
-        last_resolved_cl = add_literals_from_confl_to_learnt<update_bogoprops>(confl, p);
+        add_literals_from_confl_to_learnt<update_bogoprops>(confl, p);
 
         // Select next implication to look at
         while (!seen[trail[index--].var()]);
 
         p = trail[index+1];
         assert(p != lit_Undef);
-
-        if (!update_bogoprops
-            && pathC > 1
-            && conf.doOTFSubsume
-            //A long clause
-            && last_resolved_cl != NULL
-            //Good enough clause to try to minimize
-            && (!last_resolved_cl->red() || last_resolved_cl->stats.glue <= conf.doOTFSubsumeOnlyAtOrBelowGlue)
-            //Must subsume, so must be smaller
-            && last_resolved_cl->size() > tmp_learnt_clause_size
-            //Must not be a temporary clause
-            && !last_resolved_cl->gauss_temp_cl()
-            && !last_resolved_cl->used_in_xor()
-        ) {
-            last_resolved_cl->recalc_abst_if_needed();
-            //Everything in learnt_cl_2 seems to be also in cl
-            if ((last_resolved_cl->abst & tmp_learnt_clause_abst) ==  tmp_learnt_clause_abst
-            ) {
-                check_otf_subsume(confl.get_offset(), *last_resolved_cl);
-            }
-        }
 
         confl = varData[p.var()].reason;
         assert(varData[p.var()].level > 0);
@@ -628,16 +469,6 @@ inline Clause* Searcher::create_learnt_clause(PropBy confl)
     } while (pathC > 0);
     assert(pathC == 0);
     learnt_clause[0] = ~p;
-
-    if (conf.doOTFSubsume
-        && !update_bogoprops
-    ) {
-        for(const Lit lit: learnt_clause) {
-            seen2[lit.toInt()] = 0;
-        }
-    }
-
-    return last_resolved_cl;
 }
 
 void Searcher::simple_create_learnt_clause(
@@ -715,34 +546,6 @@ void Searcher::simple_create_learnt_clause(
         out_learnt.resize(until);
 }
 
-Clause* Searcher::otf_subsume_last_resolved_clause(Clause* last_resolved_cl)
-{
-    //We can only on-the-fly subsume with clauses that are not 2- or 3-long
-    //furthermore, we cannot subsume a clause that is marked for deletion
-    //due to its high glue value
-    if (!conf.doOTFSubsume
-        //Last was a lont clause
-        || last_resolved_cl == NULL
-        //Final clause will not be implicit
-        || learnt_clause.size() <= 2
-        //Larger or equivalent clauses cannot subsume the clause
-        || learnt_clause.size() >= last_resolved_cl->size()
-    ) {
-        return NULL;
-    }
-
-    //Does it subsume?
-    if (!subset(learnt_clause, *last_resolved_cl))
-        return NULL;
-
-    //on-the-fly subsumed the original clause
-    stats.otfSubsumed++;
-    stats.otfSubsumedLong++;
-    stats.otfSubsumedRed += last_resolved_cl->red();
-    stats.otfSubsumedLitsGained += last_resolved_cl->size() - learnt_clause.size();
-    return last_resolved_cl;
-}
-
 void Searcher::print_debug_resolution_data(const PropBy confl)
 {
 #ifndef DEBUG_RESOLV
@@ -757,7 +560,7 @@ void Searcher::print_debug_resolution_data(const PropBy confl)
 }
 
 template<bool update_bogoprops>
-Clause* Searcher::analyze_conflict(
+void Searcher::analyze_conflict(
     const PropBy confl
     , uint32_t& out_btlevel
     , uint32_t& glue
@@ -766,14 +569,10 @@ Clause* Searcher::analyze_conflict(
     learnt_clause.clear();
     assert(toClear.empty());
     implied_by_learnts.clear();
-    otf_subsuming_short_cls.clear();
-    otf_subsuming_long_cls.clear();
-    tmp_learnt_clause_size = 0;
-    tmp_learnt_clause_abst = 0;
     assert(decisionLevel() > 0);
 
     print_debug_resolution_data(confl);
-    Clause* last_resolved_cl = create_learnt_clause<update_bogoprops>(confl);
+    create_learnt_clause<update_bogoprops>(confl);
     stats.litsRedNonMin += learnt_clause.size();
     minimize_learnt_clause<update_bogoprops>();
     stats.litsRedFinal += learnt_clause.size();
@@ -796,121 +595,16 @@ Clause* Searcher::analyze_conflict(
         bump_var_activities_based_on_implied_by_learnts<update_bogoprops>(out_btlevel);
     }
     sumConflictClauseLits += learnt_clause.size();
-
-    return otf_subsume_last_resolved_clause(last_resolved_cl);
-
 }
 
-bool Searcher::litRedundant(const Lit p, uint32_t abstract_levels)
-{
-    #ifdef DEBUG_LITREDUNDANT
-    cout << "c " << __func__ << " called" << endl;
-    #endif
-
-    analyze_stack.clear();
-    analyze_stack.push(p);
-
-    size_t top = toClear.size();
-    while (!analyze_stack.empty()) {
-        #ifdef DEBUG_LITREDUNDANT
-        cout << "At point in litRedundant: " << analyze_stack.top() << endl;
-        #endif
-
-        const PropBy reason = varData[analyze_stack.top().var()].reason;
-        PropByType type = reason.getType();
-        analyze_stack.pop();
-
-        //Must have a reason
-        assert(!reason.isNULL());
-
-        size_t size;
-        Clause* cl = NULL;
-        switch (type) {
-            case clause_t:
-                cl = cl_alloc.ptr(reason.get_offset());
-                size = cl->size()-1;
-                break;
-
-            case binary_t:
-                size = 1;
-                break;
-
-            case null_clause_t:
-            default:
-                release_assert(false);
-        }
-
-        for (size_t i = 0
-            ; i < size
-            ; i++
-        ) {
-            Lit p2;
-            switch (type) {
-                case clause_t:
-                    p2 = (*cl)[i+1];
-                    break;
-
-                case binary_t:
-                    p2 = reason.lit2();
-                    break;
-
-                case null_clause_t:
-                default:
-                    release_assert(false);
-            }
-            stats.recMinimCost++;
-
-            if (!seen[p2.var()] && varData[p2.var()].level > 0) {
-                if (!varData[p2.var()].reason.isNULL()
-                    && (abstractLevel(p2.var()) & abstract_levels) != 0
-                ) {
-                    seen[p2.var()] = 1;
-                    analyze_stack.push(p2);
-                    toClear.push_back(p2);
-                } else {
-                    //Return to where we started before function executed
-                    for (size_t j = top; j < toClear.size(); j++) {
-                        seen[toClear[j].var()] = 0;
-                    }
-                    toClear.resize(top);
-
-                    return false;
-                }
-            }
-        }
-    }
-
-    return true;
-}
-template Clause* Searcher::analyze_conflict<true>(const PropBy confl
+template void Searcher::analyze_conflict<true>(const PropBy confl
     , uint32_t& out_btlevel
     , uint32_t& glue
 );
-template Clause* Searcher::analyze_conflict<false>(const PropBy confl
+template void Searcher::analyze_conflict<false>(const PropBy confl
     , uint32_t& out_btlevel
     , uint32_t& glue
 );
-
-bool Searcher::subset(const vector<Lit>& A, const Clause& B)
-{
-    //Set seen
-    for (uint32_t i = 0; i != B.size(); i++)
-        seen[B[i].toInt()] = 1;
-
-    bool ret = true;
-    for (uint32_t i = 0; i != A.size(); i++) {
-        if (!seen[A[i].toInt()]) {
-            ret = false;
-            break;
-        }
-    }
-
-    //Clear seen
-    for (uint32_t i = 0; i != B.size(); i++)
-        seen[B[i].toInt()] = 0;
-
-    return ret;
-}
 
 void Searcher::analyze_final_confl_with_assumptions(const Lit p, vector<Lit>& out_conflict)
 {
@@ -1134,8 +828,6 @@ lbool Searcher::new_decision()
     while (decisionLevel() < assumptions.size()) {
         // Perform user provided assumption:
         Lit p = map_outer_to_inter(assumptions[decisionLevel()].lit_outer);
-        assert(varData[p.var()].removed == Removed::none);
-
         if (value(p) == l_True) {
             // Dummy decision level:
             new_decision_level();
@@ -1223,128 +915,6 @@ void Searcher::check_need_restart()
     }
 }
 
-template<bool update_bogoprops>
-void Searcher::add_otf_subsume_long_clauses()
-{
-    //Hande long OTF subsumption
-    for(size_t i = 0; i < otf_subsuming_long_cls.size(); i++) {
-        const ClOffset offset = otf_subsuming_long_cls[i];
-        Clause& cl = *solver->cl_alloc.ptr(offset);
-
-        //Find the l_Undef
-        size_t at = std::numeric_limits<size_t>::max();
-        for(size_t i2 = 0; i2 < cl.size(); i2++) {
-            if (value(cl[i2]) == l_Undef) {
-                at = i2;
-                break;
-            }
-        }
-        assert(at != std::numeric_limits<size_t>::max());
-        std::swap(cl[at], cl[0]);
-        assert(value(cl[0]) == l_Undef);
-
-        //Find another l_Undef or an l_True
-        at = 0;
-        for(size_t i2 = 1; i2 < cl.size(); i2++) {
-            if (value(cl[i2]) == l_Undef || value(cl[i2]) == l_True) {
-                at = i2;
-                break;
-            }
-        }
-        assert(cl.size() > 2);
-
-        if (at == 0) {
-            //If none found, we have a propagating clause_t
-            enqueue<update_bogoprops>(cl[0], decisionLevel() == 0 ? PropBy() : PropBy(offset));
-
-            //Drat
-            if (decisionLevel() == 0) {
-                *drat << add << cl[0]
-                << fin;
-            }
-        } else {
-            //We have a non-propagating clause
-
-            std::swap(cl[at], cl[1]);
-            assert(value(cl[1]) == l_Undef || value(cl[1]) == l_True);
-        }
-        solver->attachClause(cl, false);
-        cl.setStrenghtened();
-    }
-    otf_subsuming_long_cls.clear();
-}
-
-template<bool update_bogoprops>
-void Searcher::add_otf_subsume_implicit_clause()
-{
-    //Handle implicit OTF subsumption
-    for(vector<OTFClause>::iterator
-        it = otf_subsuming_short_cls.begin(), end = otf_subsuming_short_cls.end()
-        ; it != end
-        ; ++it
-    ) {
-        assert(it->size > 1);
-        //Find the l_Undef
-        size_t at = std::numeric_limits<size_t>::max();
-        for(size_t i2 = 0; i2 < it->size; i2++) {
-            if (value(it->lits[i2]) == l_Undef) {
-                at = i2;
-                break;
-            }
-        }
-        assert(at != std::numeric_limits<size_t>::max());
-        std::swap(it->lits[at], it->lits[0]);
-        assert(value(it->lits[0]) == l_Undef);
-
-        //Find another l_Undef or an l_True
-        at = 0;
-        for(size_t i2 = 1; i2 < it->size; i2++) {
-            if (value(it->lits[i2]) == l_Undef
-                || value(it->lits[i2]) == l_True
-            ) {
-                at = i2;
-                break;
-            }
-        }
-
-        if (at == 0) {
-            //If none found, we have a propagation
-            //Calculate reason
-            PropBy by = PropBy();
-
-            //if decision level is non-zero, we have to be more careful
-            if (decisionLevel() != 0) {
-                assert(it->size == 2);
-                by = PropBy(it->lits[1], true);
-            }
-
-            //Enqueue this literal, finally
-            enqueue<update_bogoprops>(
-                it->lits[0]
-                , by
-            );
-
-            //Drat
-            if (decisionLevel() == 0) {
-                *drat << add << it->lits[0]
-                << fin;
-            }
-        } else {
-            //We have a non-propagating clause
-            std::swap(it->lits[at], it->lits[1]);
-            assert(value(it->lits[1]) == l_Undef
-                || value(it->lits[1]) == l_True
-            );
-
-            //Attach new binary/tertiary clause
-            if (it->size == 2) {
-                solver->attach_bin_clause(it->lits[0], it->lits[1], true);
-            }
-        }
-    }
-    otf_subsuming_short_cls.clear();
-}
-
 void Searcher::update_history_stats(size_t backtrack_level, uint32_t glue)
 {
     assert(decisionLevel() > 0);
@@ -1423,75 +993,46 @@ void Searcher::print_learnt_clause() const
     }
 }
 
-Clause* Searcher::handle_last_confl_otf_subsumption(
-    Clause* cl
-    , const uint32_t glue
+Clause* Searcher::create_red_clause(
+    const uint32_t glue
     , bool decision_cl
 ) {
-    if (learnt_clause.size() <= 2 ||
-        cl == NULL ||
-        cl->gauss_temp_cl() ||
-        !conf.doOTFSubsume
-    ) {
-        //Cannot make a non-implicit into an implicit
-        if (learnt_clause.size() <= 2) {
-            *drat << add << learnt_clause
-            << fin;
-            cl = NULL;
-        } else {
-            cl = cl_alloc.Clause_new(learnt_clause
-            , sumConflicts
-            );
-            cl->makeRed(glue);
-            ClOffset offset = cl_alloc.get_offset(cl);
-            unsigned which_arr = 2;
-
-            if (cl->stats.locked_for_data_gen) {
-                which_arr = 0;
-            } else if (glue <= conf.glue_put_lev0_if_below_or_eq) {
-                which_arr = 0;
-            } else if (
-                glue <= conf.glue_put_lev1_if_below_or_eq
-                && conf.glue_put_lev1_if_below_or_eq != 0
-            ) {
-                which_arr = 1;
-            } else {
-                which_arr = 2;
-            }
-
-            if (which_arr == 0) {
-                stats.red_cl_in_which0++;
-            }
-
-            cl->stats.which_red_array = which_arr;
-            cl->stats.is_decision_cl = decision_cl;
-            solver->longRedCls[cl->stats.which_red_array].push_back(offset);
-
-            *drat << add << *cl
-            << fin;
-        }
-    } else {
-        //On-the-fly subsumption
-        assert(cl->size() > 2);
-        *drat << deldelay << *cl << fin;
-        solver->detachClause(*cl, false);
-
-        //Shrink clause
-        assert(cl->size() > learnt_clause.size());
-        for (uint32_t i = 0; i < learnt_clause.size(); i++) {
-            (*cl)[i] = learnt_clause[i];
-        }
-        cl->resize(learnt_clause.size());
-        assert(cl->size() == learnt_clause.size());
-
-        //Update stats
-        if (cl->red() && cl->stats.glue > glue) {
-            cl->stats.glue = glue;
-        }
-
-        *drat << add << *cl
-         << fin << findelay;
+    if (learnt_clause.size() <= 2) {
+        *drat << add << learnt_clause
+        << fin;
+        return NULL;
     }
+
+    Clause* cl = cl_alloc.Clause_new(learnt_clause
+    , sumConflicts
+    );
+    cl->makeRed(glue);
+    ClOffset offset = cl_alloc.get_offset(cl);
+    unsigned which_arr = 2;
+
+    if (cl->stats.locked_for_data_gen) {
+        which_arr = 0;
+    } else if (glue <= conf.glue_put_lev0_if_below_or_eq) {
+        which_arr = 0;
+    } else if (
+        glue <= conf.glue_put_lev1_if_below_or_eq
+        && conf.glue_put_lev1_if_below_or_eq != 0
+    ) {
+        which_arr = 1;
+    } else {
+        which_arr = 2;
+    }
+
+    if (which_arr == 0) {
+        stats.red_cl_in_which0++;
+    }
+
+    cl->stats.which_red_array = which_arr;
+    cl->stats.is_decision_cl = decision_cl;
+    solver->longRedCls[cl->stats.which_red_array].push_back(offset);
+
+    *drat << add << *cl
+    << fin;
 
     return cl;
 }
@@ -1519,7 +1060,7 @@ bool Searcher::handle_conflict(const PropBy confl)
 
     uint32_t backtrack_level;
     uint32_t glue;
-    Clause* subsumed_cl = analyze_conflict<update_bogoprops>(
+    analyze_conflict<update_bogoprops>(
         confl
         , backtrack_level  //return backtrack level here
         , glue             //return glue here
@@ -1553,14 +1094,11 @@ bool Searcher::handle_conflict(const PropBy confl)
     plus += decision_clause.size() > 2;
     cancelUntil<true, update_bogoprops>(backtrack_level, plus);
 
-    add_otf_subsume_long_clauses<update_bogoprops>();
-    add_otf_subsume_implicit_clause<update_bogoprops>();
     print_learning_debug_info();
     assert(value(learnt_clause[0]) == l_Undef);
     glue = std::min<uint32_t>(glue, std::numeric_limits<uint32_t>::max());
-    Clause* cl = handle_last_confl_otf_subsumption(
-        subsumed_cl
-        , glue
+    Clause* cl = create_red_clause(
+        glue
         , false //decision clause?
     );
     assert(learnt_clause.size() <= 2 || cl != NULL);
@@ -1581,9 +1119,8 @@ bool Searcher::handle_conflict(const PropBy confl)
         std::swap(decision_clause[0], decision_clause[i]);
         learnt_clause = decision_clause;
         sumDecisionBasedCl++;
-        cl = handle_last_confl_otf_subsumption(
-            NULL                   //orig cl to minimise
-            , learnt_clause.size() //glue
+        cl = create_red_clause(
+            learnt_clause.size() //glue
             , true //decision clause?
         );
         attach_and_enqueue_learnt_clause<update_bogoprops>(cl, false);
@@ -1770,11 +1307,10 @@ void Searcher::rebuildOrderHeap()
 {
     vector<uint32_t> vs;
     for (uint32_t v = 0; v < nVars(); v++) {
-        if (varData[v].removed != Removed::none
-            //NOTE: the level==0 check is needed because SLS calls this
+        if (//NOTE: the level==0 check is needed because SLS calls this
             //when there is a solution already, but we should only skip
             //level 0 assignements
-            || (value(v) != l_Undef && varData[v].level == 0)
+            value(v) != l_Undef && varData[v].level == 0
         ) {
             continue;
         } else {
@@ -1937,29 +1473,6 @@ void Searcher::adjust_phases_restarts()
     }
 }
 
-void Searcher::print_solution_varreplace_status() const
-{
-    for(size_t var = 0; var < nVarsOuter(); var++) {
-        if (varData[var].removed == Removed::replaced
-            || varData[var].removed == Removed::elimed
-        ) {
-            assert(value(var) == l_Undef || varData[var].level == 0);
-        }
-
-        if (conf.verbosity >= 6
-            && varData[var].removed == Removed::replaced
-            && value(var) != l_Undef
-        ) {
-            cout
-            << "var: " << var
-            << " value: " << value(var)
-            << " level:" << varData[var].level
-            << " type: " << removed_type_to_string(varData[var].removed)
-            << endl;
-        }
-    }
-}
-
 void Searcher::print_solution_type(const lbool status) const
 {
     if (conf.verbosity >= 6) {
@@ -1984,23 +1497,8 @@ void Searcher::finish_up_solve(const lbool status)
         #endif
         model = assigns;
 
-        if (conf.need_decisions_reaching) {
-            for(size_t i = 0; i < trail_lim.size(); i++) {
-                size_t at = trail_lim[i];
-
-                //we need this due to dummy decision levels
-                //that could create a situation where new_decision_level()
-                //has been called, but then no variable needs to be decided
-                //for SAT.
-                if (at < trail.size()) {
-                    decisions_reaching_model.push_back(trail[at]);
-                }
-            }
-        }
-
         cancelUntil(0);
-        print_solution_varreplace_status();
-    } else if (status == l_False) {
+        } else if (status == l_False) {
         if (conflict.size() == 0) {
             ok = false;
         }
@@ -2048,7 +1546,6 @@ Lit Searcher::pickBranchLit()
             v = order_heap_rand.get_random_element(mtrand);
         }
         if (v == var_Undef) break;
-        assert(varData[v].removed == Removed::none);
         break;
     }
 
@@ -2060,11 +1557,6 @@ Lit Searcher::pickBranchLit()
     }
 
     return next;
-}
-
-bool Searcher::VarFilter::operator()(uint32_t var) const
-{
-    return (cc->value(var) == l_Undef && solver->varData[var].removed == Removed::none);
 }
 
 uint64_t Searcher::sumRestarts() const
@@ -2263,7 +1755,7 @@ PropBy Searcher::propagate() {
 
     //Drat -- If declevel 0 propagation, we have to add the unitaries
     if (decisionLevel() == 0 &&
-        (drat->enabled() || solver->conf.simulate_drat)
+        drat->enabled()
     ) {
         for(size_t i = origTrailSize; i < trail.size(); i++) {
             #ifdef DEBUG_DRAT
@@ -2291,28 +1783,15 @@ template PropBy Searcher::propagate<false>();
 size_t Searcher::mem_used() const
 {
     size_t mem = PropEngine::mem_used();
-    mem += otf_subsuming_short_cls.capacity()*sizeof(OTFClause);
-    mem += otf_subsuming_long_cls.capacity()*sizeof(ClOffset);
     mem += var_act_vsids.capacity()*sizeof(uint32_t);
     mem += var_act_maple.capacity()*sizeof(uint32_t);
     mem += learnt_clause.capacity()*sizeof(Lit);
     mem += hist.mem_used();
     mem += conflict.capacity()*sizeof(Lit);
     mem += model.capacity()*sizeof(lbool);
-    mem += analyze_stack.mem_used();
     mem += assumptions.capacity()*sizeof(Lit);
 
     if (conf.verbosity >= 3) {
-        cout
-        << "c otfMustAttach bytes: "
-        << otf_subsuming_short_cls.capacity()*sizeof(OTFClause)
-        << endl;
-
-        cout
-        << "c toAttachLater bytes: "
-        << otf_subsuming_long_cls.capacity()*sizeof(ClOffset)
-        << endl;
-
         cout
         << "c toclear bytes: "
         << toClear.capacity()*sizeof(Lit)
@@ -2343,10 +1822,6 @@ size_t Searcher::mem_used() const
         << conflict.capacity()*sizeof(Lit)
         << endl;
 
-        cout
-        << "c Stack bytes: "
-        << analyze_stack.capacity()*sizeof(Lit)
-        << endl;
     }
 
     return mem;
@@ -2480,10 +1955,7 @@ inline bool Searcher::check_order_heap_sanity() const
         for(uint32_t outside_var: *conf.sampling_vars) {
             uint32_t outer_var = map_to_with_bva(outside_var);
             uint32_t int_var = map_outer_to_inter(outer_var);
-            assert(varData[int_var].removed == Removed::none);
-
             if (int_var < nVars() &&
-                varData[int_var].removed == Removed::none &&
                 value(int_var) == l_Undef
             ) {
                 assert(order_heap_rand.inHeap(int_var));
@@ -2493,13 +1965,11 @@ inline bool Searcher::check_order_heap_sanity() const
 
     for(size_t i = 0; i < nVars(); i++)
     {
-        if (varData[i].removed == Removed::none
-            && value(i) == l_Undef)
+        if (value(i) == l_Undef)
         {
             if (!order_heap_rand.inHeap(i)) {
                 cout << "ERROR var " << i+1 << " not in VSIDS heap."
                 << " value: " << value(i)
-                << " removed: " << removed_type_to_string(varData[i].removed)
                 << endl;
                 return false;
             }
@@ -2563,7 +2033,6 @@ void Searcher::check_assumptions_sanity()
     for(AssumptionPair& lit_pair: assumptions) {
         Lit inter_lit = map_outer_to_inter(lit_pair.lit_outer);
         assert(inter_lit.var() < varData.size());
-        assert(varData[inter_lit.var()].removed == Removed::none);
         if (varData[inter_lit.var()].assumption == l_Undef) {
             cout << "Assump " << inter_lit << " has .assumption : "
             << varData[inter_lit.var()].assumption << endl;

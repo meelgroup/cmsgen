@@ -103,7 +103,7 @@ bool MatrixFinder::findMatrixes(bool simplify_xors)
     reverseTable.clear();
     matrix_no = 0;
     double myTime = cpuTime();
-    XorFinder finder(NULL, solver);
+    XorFinder finder(solver);
 
     if (simplify_xors) {
         if (!solver->clauseCleaner->clean_xor_clauses(solver->xorclauses)) {

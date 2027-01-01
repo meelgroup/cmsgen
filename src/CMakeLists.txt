@@ -53,7 +53,6 @@ set(cmsgen_lib_files
     distillerlong.cpp
     distillerlongwithimpl.cpp
     str_impl_w_impl_stamp.cpp
-    solutionextender.cpp
     completedetachreattacher.cpp
     searcher.cpp
     solver.cpp

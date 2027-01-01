@@ -38,7 +38,6 @@ THE SOFTWARE.
 #include "occsimplifier.h"
 #include "distillerlong.h"
 #include "clausecleaner.h"
-#include "solutionextender.h"
 #include "varupdatehelper.h"
 #include "completedetachreattacher.h"
 #include "subsumestrengthen.h"
@@ -234,8 +233,6 @@ unsigned Solver::num_bits_set(const size_t x, const unsigned max_size) const
 
 bool Solver::sort_and_clean_clause(
     vector<Lit>& ps
-    , const vector<Lit>& origCl
-    , const bool red
     , const bool sorted
 ) {
     if (!sorted) {
@@ -247,31 +244,9 @@ bool Solver::sort_and_clean_clause(
         if (value(ps[i]) == l_True) {
             return false;
         } else if (ps[i] == ~p) {
-            if (!red) {
-                uint32_t var = p.var();
-                var = map_inter_to_outer(var);
-                if (undef_must_set_vars.size() < var+1) {
-                    undef_must_set_vars.resize(var+1, false);
-                }
-                undef_must_set_vars[var] = true;
-            }
             return false;
         } else if (value(ps[i]) != l_False && ps[i] != p) {
             ps[j++] = p = ps[i];
-
-            if (!fresh_solver && varData[p.var()].removed != Removed::none) {
-                cout << "ERROR: clause " << origCl << " contains literal "
-                << p << " whose variable has been removed (removal type: "
-                << removed_type_to_string(varData[p.var()].removed)
-                << " var-updated lit: "
-                << p.var()
-                << ")"
-                << endl;
-
-                //Variables that have been eliminated cannot be added internally
-                //as part of a clause. That's a bug
-                assert(varData[p.var()].removed == Removed::none);
-            }
         }
     }
     ps.resize(ps.size() - (i - j));
@@ -306,7 +281,7 @@ Clause* Solver::add_clause_int(
     //Make cl_stats sane
     add_clause_int_tmp_cl = lits;
     vector<Lit>& ps = add_clause_int_tmp_cl;
-    if (!sort_and_clean_clause(ps, lits, red, sorted)) {
+    if (!sort_and_clean_clause(ps, sorted)) {
         if (finalLits) {
             finalLits->clear();
         }
@@ -498,18 +473,6 @@ bool Solver::addClauseHelper(vector<Lit>& ps)
     if (!fresh_solver)
         renumber_outer_to_inter_lits(ps);
 
-    //Uneliminate vars
-    if (!fresh_solver) {
-        for (const Lit lit: ps) {
-            if (conf.perform_occur_based_simp
-                && varData[lit.var()].removed == Removed::elimed
-            ) {
-                if (!occsimplifier->uneliminate(lit.var()))
-                    return false;
-            }
-        }
-    }
-
     return true;
 }
 
@@ -521,14 +484,6 @@ bool Solver::addClause(const vector<Lit>& lits, bool red)
 
 bool Solver::addClauseInt(vector<Lit>& ps, bool red)
 {
-    if (conf.perform_occur_based_simp && occsimplifier->getAnythingHasBeenBlocked()) {
-        std::cerr
-        << "ERROR: Cannot add new clauses to the system if blocking was"
-        << " enabled. Turn it off from conf.doBlockClauses"
-        << endl;
-        std::exit(-1);
-    }
-
     #ifdef VERBOSE_DEBUG
     cout << "Adding clause " << ps << endl;
     #endif //VERBOSE_DEBUG
@@ -541,7 +496,7 @@ bool Solver::addClauseInt(vector<Lit>& ps, bool red)
     std::sort(ps.begin(), ps.end());
 
     vector<Lit> *pFinalCl = NULL;
-    if (drat->enabled() || conf.simulate_drat) {
+    if (drat->enabled()) {
         finalCl_tmp.clear();
         pFinalCl = &finalCl_tmp;
     }
@@ -557,7 +512,7 @@ bool Solver::addClauseInt(vector<Lit>& ps, bool red)
     );
 
     //Drat -- We manipulated the clause, delete
-    if ((drat->enabled() || conf.simulate_drat)
+    if (drat->enabled()
         && ps != finalCl_tmp
     ) {
         //Dump only if non-empty (UNSAT handled later)
@@ -603,19 +558,11 @@ void Solver::new_vars(size_t n)
     }
 
     Searcher::new_vars(n);
-
-    if (conf.perform_occur_based_simp) {
-        occsimplifier->new_vars(n);
-    }
 }
 
 void Solver::new_var(const bool bva, const uint32_t orig_outer)
 {
     Searcher::new_var(bva, orig_outer);
-
-    if (conf.perform_occur_based_simp) {
-        occsimplifier->new_var(orig_outer);
-    }
 
     //Too expensive
     //test_reflectivity_of_renumbering();
@@ -653,7 +600,6 @@ void Solver::set_assumptions()
 void Solver::add_assumption(const Lit assump)
 {
     assert(varData[assump.var()].assumption == l_Undef);
-    assert(varData[assump.var()].removed == Removed::none);
     assert(value(assump) == l_Undef);
 
     Lit outer_lit = map_inter_to_outer(assump);
@@ -712,26 +658,6 @@ void Solver::check_minimization_effectiveness(const lbool status)
                 << " % lits removed --> disabling"
                 << endl;
             }
-        } else if (remPercent > 7.0) {
-            more_red_minim_limit_binary_actual = 3*conf.more_red_minim_limit_binary;
-            more_red_minim_limit_cache_actual  = 3*conf.more_red_minim_limit_cache;
-            if (conf.verbosity) {
-                cout
-                << "c more minimization effectiveness good: "
-                << std::fixed << std::setprecision(2) << remPercent
-                << " % --> increasing limit to 3x"
-                << endl;
-            }
-        } else {
-            more_red_minim_limit_binary_actual = conf.more_red_minim_limit_binary;
-            more_red_minim_limit_cache_actual  = conf.more_red_minim_limit_cache;
-            if (conf.verbosity) {
-                cout
-                << "c more minimization effectiveness OK: "
-                << std::fixed << std::setprecision(2) << remPercent
-                << " % --> setting limit to norm"
-                << endl;
-            }
         }
     }
 }
@@ -749,10 +675,7 @@ void Solver::extend_solution(const bool only_sampling_solution)
             uint32_t outer_var = map_to_with_bva(outside_var);
             uint32_t int_var = map_outer_to_inter(outer_var);
 
-            assert(varData[int_var].removed == Removed::none ||
-                varData[int_var].removed == Removed::decomposed);
-
-            if (int_var < nVars() && varData[int_var].removed == Removed::none) {
+            if (int_var < nVars()) {
                 assert(model[int_var] != l_Undef);
             }
         }
@@ -760,36 +683,14 @@ void Solver::extend_solution(const bool only_sampling_solution)
     #endif
 
     model = back_number_solution_from_inter_to_outer(model);
-    if (conf.need_decisions_reaching) {
-        map_inter_to_outer(decisions_reaching_model);
-    }
-
-    if (!only_sampling_solution) {
-        SolutionExtender extender(this, occsimplifier);
-        extender.extend();
-    }
 
     //map back without BVA
     model = map_back_to_without_bva(model);
-    if (conf.need_decisions_reaching) {
-        decisions_reaching_model_valid = true;
-        const vector<uint32_t> my_map = build_outer_to_without_bva_map();
-        updateLitsMap(decisions_reaching_model, my_map);
-        for(const Lit lit: decisions_reaching_model) {
-            if (lit.var() >= nVarsOutside()) {
-                decisions_reaching_model_valid = false;
-            }
-        }
-    }
-
     if (only_sampling_solution) {
         assert(conf.sampling_vars);
         for(uint32_t var: *conf.sampling_vars) {
             if (model[var] == l_Undef) {
                 cout << "ERROR: variable " << var+1 << " is set as sampling but is unset!" << endl;
-                cout << "NOTE: var " << var + 1 << " has removed value: "
-                << removed_type_to_string(varData[var].removed)
-                << " and is set to " << value(var) << endl;
             }
             assert(model[var] != l_Undef);
         }
@@ -829,7 +730,7 @@ void Solver::check_config_parameters() const
     }
 
     #ifdef USE_GAUSS
-    if ((drat->enabled() || solver->conf.simulate_drat) &&
+    if (drat->enabled() &&
         conf.gaussconf.enabled
     )  {
         std::cerr << "ERROR: Cannot have both DRAT and GAUSS on at the same time!" << endl;
@@ -864,8 +765,6 @@ lbool Solver::simplify_problem_outside()
         test_all_clause_attached();
     }
     #endif
-    decisions_reaching_model.clear();
-    decisions_reaching_model_valid = false;
 
     conf.global_timeout_multiplier = conf.orig_global_timeout_multiplier;
     solveStats.num_simplify_this_solve_call = 0;
@@ -893,8 +792,6 @@ lbool Solver::solve_with_assumptions(
     const bool only_sampling_solution
 ) {
     fresh_solver = false;
-    decisions_reaching_model.clear();
-    decisions_reaching_model_valid = false;
     move_to_outside_assumps(_assumptions);
     set_assumptions();
     #ifdef SLOW_DEBUG
@@ -1180,8 +1077,7 @@ lbool Solver::simplify_problem(const bool startup)
 
     const lbool ret = inprocess(startup);
 
-    //Free unused watch memory
-    free_unused_watches();
+    consolidate_watches_if_needed();
 
     if (conf.verbosity >= 6) {
         cout << "c " << __func__ << " finished" << endl;
@@ -1507,11 +1403,6 @@ size_t Solver::get_num_nonfree_vars() const
         nonfree += trail_lim[0];
     }
 
-    if (occsimplifier) {
-        if (conf.perform_occur_based_simp) {
-            nonfree += occsimplifier->get_num_elimed_vars();
-        }
-    }
     return nonfree;
 }
 
@@ -1630,33 +1521,8 @@ void Solver::check_implicit_propagated() const
     }
 }
 
-size_t Solver::get_num_vars_elimed() const
+void Solver::consolidate_watches_if_needed()
 {
-    if (conf.perform_occur_based_simp) {
-        return occsimplifier->get_num_elimed_vars();
-    } else {
-        return 0;
-    }
-}
-
-void Solver::free_unused_watches()
-{
-    size_t wsLit = 0;
-    for (watch_array::iterator
-        it = watches.begin(), end = watches.end()
-        ; it != end
-        ; ++it, wsLit++
-    ) {
-        Lit lit = Lit::toLit(wsLit);
-        if (varData[lit.var()].removed == Removed::elimed
-            || varData[lit.var()].removed == Removed::replaced
-        ) {
-            watch_subarray ws = *it;
-            assert(ws.empty());
-            ws.clear();
-        }
-    }
-
     if ((sumConflicts - last_full_watch_consolidate) > conf.full_watch_consolidate_every_n_confl) {
         last_full_watch_consolidate = sumConflicts;
         consolidate_watches(true);
@@ -1682,7 +1548,6 @@ bool Solver::fully_enqueue_this(const Lit lit)
 {
     const lbool val = value(lit);
     if (val == l_Undef) {
-        assert(varData[lit.var()].removed == Removed::none);
         enqueue(lit);
         ok = propagate<true>().isNULL();
 
@@ -1768,57 +1633,6 @@ void Solver::check_too_large_variable_number(const vector<Lit>& lits) const
             std::exit(-1);
         }
     }
-}
-
-//TODO later, this can be removed, get_num_free_vars() is MUCH cheaper to
-//compute but may have some bugs here-and-there
-uint32_t Solver::num_active_vars() const
-{
-    uint32_t numActive = 0;
-    uint32_t removed_replaced = 0;
-    uint32_t removed_set = 0;
-    uint32_t removed_elimed = 0;
-    uint32_t removed_non_decision = 0;
-    for(uint32_t var = 0; var < nVarsOuter(); var++) {
-        if (value(var) != l_Undef) {
-            if (varData[var].removed != Removed::none)
-            {
-                cout << "ERROR: var " << var + 1 << " has removed: "
-                << removed_type_to_string(varData[var].removed)
-                << " but is set to " << value(var) << endl;
-                assert(varData[var].removed == Removed::none);
-                exit(-1);
-            }
-            removed_set++;
-            continue;
-        }
-        switch(varData[var].removed) {
-            case Removed::elimed :
-                removed_elimed++;
-                continue;
-            case Removed::replaced:
-                removed_replaced++;
-                continue;
-            case Removed::none:
-                break;
-        }
-        if (varData[var].removed != Removed::none) {
-            removed_non_decision++;
-        }
-        numActive++;
-    }
-    assert(removed_non_decision == 0);
-    if (occsimplifier) {
-        assert(removed_elimed == occsimplifier->get_num_elimed_vars());
-    } else {
-        assert(removed_elimed == 0);
-    }
-
-    assert(removed_set == ((decisionLevel() == 0) ? trail.size() : trail_lim[0]));
-
-    assert(numActive == get_num_free_vars());
-
-    return numActive;
 }
 
 
