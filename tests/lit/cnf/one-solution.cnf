@@ -1,0 +1,6 @@
+c RUN: %run %s --solutions 1
+p cnf 4 4
+1 0
+-1 2 0
+-2 -3 0
+3 4 0

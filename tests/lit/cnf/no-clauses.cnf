@@ -1,0 +1,2 @@
+c RUN: %run %s --samples 500 --solutions 8
+p cnf 3 0

@@ -1,0 +1,3 @@
+c RUN: %run %s --code 20
+p cnf 2 1
+0
