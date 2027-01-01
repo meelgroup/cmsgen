@@ -25,7 +25,6 @@ THE SOFTWARE.
 
 #include <string>
 #include <vector>
-#include <cstdlib>
 #include <cassert>
 #include "constants.h"
 #include "solvertypesmini.h"
@@ -165,6 +164,9 @@ class DLL_PUBLIC SolverConf
         double   blocking_restart_multip;
         int      broken_glue_restart;
         int      fixed_restart_num_confl;
+        uint32_t resample = 16;
+        uint32_t max_tries = 1024; //to find a candidate without a conflict
+        uint32_t max_resample_mult = 16; //on CNFs that need it, use up to this many times more
         double   local_glue_multiplier; //how much more glue-based restarts relative to geom
         unsigned  shortTermHistorySize; ///< Rolling avg. glue window size
         unsigned lower_bound_for_blocking_restart;
@@ -280,9 +282,6 @@ class DLL_PUBLIC SolverConf
         double   num_conflicts_of_search_inc;
         double   num_conflicts_of_search_inc_max;
         uint32_t max_num_simplify_per_solve_call;
-        string   simplify_schedule_startup;
-        string   simplify_schedule_nonstartup;
-        string   simplify_schedule_preproc;
 
         //Simplification
         int      perform_occur_based_simp;

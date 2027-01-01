@@ -326,8 +326,7 @@ void ClauseAllocator::consolidate(
     for (size_t i = 0; i < solver->nVars(); i++) {
         VarData& vdata = solver->varData[i];
         if (vdata.reason.isClause()) {
-            if (vdata.removed == Removed::none
-                && solver->decisionLevel() >= vdata.level
+            if (solver->decisionLevel() >= vdata.level
                 && vdata.level != 0
                 && solver->value(i) != l_Undef
             ) {

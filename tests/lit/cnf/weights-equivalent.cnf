@@ -1,0 +1,7 @@
+c the two solutions have weights 0.9*0.9 and 0.1*0.1
+c RUN: %run %s --args "--resample 32" --samples 4000 --solutions 2 --share 1 0.97 1
+p cnf 2 2
+w 1 0.9
+w 2 0.9
+1 -2 0
+-1 2 0

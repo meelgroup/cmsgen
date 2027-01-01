@@ -1,0 +1,5 @@
+[submodule "fuzzer/scalbarbarik"]
+	path = fuzzer/scalbarbarik
+	url = https://github.com/meelgroup/scalbarbarik
+	shallow = true
+	branch = cmsgen

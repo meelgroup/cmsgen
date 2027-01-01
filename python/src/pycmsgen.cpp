@@ -113,7 +113,7 @@ static int convert_lit_to_sign_and_var(PyObject* lit, long& var, bool& sign)
         return 0;
     }
 
-    long val = PyLong_AsLong(lit);
+    long long val = PyLong_AsLongLong(lit);
     if (val == 0) {
         PyErr_SetString(PyExc_ValueError, "non-zero integer expected");
         return 0;
@@ -121,7 +121,7 @@ static int convert_lit_to_sign_and_var(PyObject* lit, long& var, bool& sign)
     if (val > std::numeric_limits<int>::max()/2
         || val < std::numeric_limits<int>::min()/2
     ) {
-        PyErr_Format(PyExc_ValueError, "integer %ld is too small or too large", val);
+        PyErr_Format(PyExc_ValueError, "integer %lld is too small or too large", val);
         return 0;
     }
 
@@ -303,18 +303,18 @@ static int _add_clauses_from_array(Solver *self, const size_t array_length, cons
         return 0;
     }
     size_t k = 0;
-    long val = 0;
     std::vector<Lit>& lits = self->tmp_cl_lits;
-    for (val = (long) array[k]; k < array_length; val = (long) array[++k]) {
+    for (; k < array_length; k++) {
         lits.clear();
         long int max_var = 0;
-        for (; k < array_length && val != 0; val = (long) array[++k]) {
+        for (; array[k] != 0; k++) {
+            const long long val = array[k];
             long var;
             bool sign;
             if (val > std::numeric_limits<int>::max()/2
                 || val < std::numeric_limits<int>::min()/2
             ) {
-                PyErr_Format(PyExc_ValueError, "integer %ld is too small or too large", val);
+                PyErr_Format(PyExc_ValueError, "integer %lld is too small or too large", val);
                 return 0;
             }
 
@@ -408,9 +408,10 @@ static PyObject* add_clauses(Solver *self, PyObject *args, PyObject *kwds)
 
     PyObject *clause;
     while ((clause = PyIter_Next(iterator)) != NULL) {
-        _add_clause(self, clause);
+        const int ok = _add_clause(self, clause);
         /* release reference when done */
         Py_DECREF(clause);
+        if (!ok) break;
     }
 
     /* release reference when done */
@@ -694,14 +695,20 @@ PyDoc_STRVAR(is_satisfiable_doc,
 "is_satisfiable()\n\
 Return satisfiability of the system.\n\
 \n\
-:return: True or False\n\
+:return: True or False, or None if a limit was reached\n\
 :rtype: <boolean>"
 );
 
 static PyObject* is_satisfiable(Solver *self)
 {
+    // solve() clears the limits
+    self->cmsat->set_max_time(self->time_limit);
+    self->cmsat->set_max_confl(self->confl_limit);
+
     lbool res;
+    Py_BEGIN_ALLOW_THREADS      /* release GIL */
     res = self->cmsat->solve();
+    Py_END_ALLOW_THREADS
 
     if (res == l_True) {
         Py_INCREF(Py_True);
@@ -710,6 +717,7 @@ static PyObject* is_satisfiable(Solver *self)
         Py_INCREF(Py_False);
         return Py_False;
     } else if (res == l_Undef) {
+        Py_INCREF(Py_None);
         return Py_None;
     } else {
         // res can only be l_False, l_True, l_Undef
@@ -735,6 +743,10 @@ static PyObject* get_model(Solver *self) {
 
     // Create tuple with the size of number of variables in model
     unsigned max_idx = cmsat->nVars();
+    if (cmsat->get_model().size() < max_idx) {
+        PyErr_SetString(PyExc_SystemError, "there is no model, call solve() first");
+        return NULL;
+    }
     PyObject *list = PyList_New((Py_ssize_t)max_idx);
     if (list == NULL) {
         PyErr_SetString(PyExc_SystemError, "failed to create a list");

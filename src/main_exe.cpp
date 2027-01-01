@@ -38,7 +38,6 @@ int main(int argc, char** argv)
     int ret = -1;
     try {
         Main main(argc, argv);
-        main.conf.verbStats = 1;
         main.parseCommandLine();
 
         signal(SIGINT, SIGINT_handler);

@@ -23,7 +23,6 @@ THE SOFTWARE.
 #include "xorfinder.h"
 #include "time_mem.h"
 #include "solver.h"
-#include "occsimplifier.h"
 #include "clauseallocator.h"
 
 #include <limits>
@@ -33,65 +32,11 @@ using namespace CMSGen;
 using std::cout;
 using std::endl;
 
-XorFinder::XorFinder(OccSimplifier* _occsimplifier, Solver* _solver) :
-    occsimplifier(_occsimplifier)
-    , solver(_solver)
+XorFinder::XorFinder(Solver* _solver) :
+    solver(_solver)
     , toClear(_solver->toClear)
     , seen(_solver->seen)
 {
-}
-
-void XorFinder::find_xors_based_on_long_clauses()
-{
-    #ifdef DEBUG_MARKED_CLAUSE
-    assert(solver->no_marked_clauses());
-    #endif
-
-    vector<Lit> lits;
-    for (vector<ClOffset>::iterator
-        it = occsimplifier->clauses.begin()
-        , end = occsimplifier->clauses.end()
-        ; it != end && xor_find_time_limit > 0
-        ; ++it
-    ) {
-        ClOffset offset = *it;
-        Clause* cl = solver->cl_alloc.ptr(offset);
-        xor_find_time_limit -= 1;
-
-        //Already freed
-        if (cl->freed() || cl->getRemoved()) {
-            continue;
-        }
-
-        //Too large -> too expensive
-        if (cl->size() > solver->conf.maxXorToFind) {
-            continue;
-        }
-
-        //If not tried already, find an XOR with it
-        if (!cl->stats.marked_clause ) {
-            cl->stats.marked_clause = true;
-            assert(!cl->getRemoved());
-
-            size_t needed_per_ws = 1ULL << (cl->size()-2);
-            //let's allow shortened clauses
-            needed_per_ws >>= 1;
-
-            for(const Lit lit: *cl) {
-                if (solver->watches[lit].size() < needed_per_ws) {
-                    goto next;
-                }
-                if (solver->watches[~lit].size() < needed_per_ws) {
-                    goto next;
-                }
-            }
-
-            lits.resize(cl->size());
-            std::copy(cl->begin(), cl->end(), lits.begin());
-            findXor(lits, offset, cl->abst);
-            next:;
-        }
-    }
 }
 
 void XorFinder::clean_equivalent_xors(vector<Xor>& txors)
@@ -114,277 +59,6 @@ void XorFinder::clean_equivalent_xors(vector<Xor>& txors)
             }
         }
         txors.resize(size);
-    }
-}
-
-void XorFinder::find_xors()
-{
-    runStats.clear();
-    runStats.numCalls = 1;
-    grab_mem();
-    if ((solver->conf.xor_var_per_cut + 2) > solver->conf.maxXorToFind) {
-        if (solver->conf.verbosity) {
-            cout << "c WARNING updating max XOR to find to "
-            << (solver->conf.xor_var_per_cut + 2)
-            << " as the current number was lower than the cutting number" << endl;
-        }
-        solver->conf.maxXorToFind = solver->conf.xor_var_per_cut + 2;
-    }
-
-    xors.clear();
-    double myTime = cpuTime();
-    const int64_t orig_xor_find_time_limit =
-        1000LL*1000LL*solver->conf.xor_finder_time_limitM
-        *solver->conf.global_timeout_multiplier;
-
-    xor_find_time_limit = orig_xor_find_time_limit;
-
-    occsimplifier->sort_occurs_and_set_abst();
-    if (solver->conf.verbosity) {
-        cout << "c [occ-xor] sort occur list T: " << (cpuTime()-myTime) << endl;
-    }
-
-    #ifdef DEBUG_MARKED_CLAUSE
-    assert(solver->no_marked_clauses());
-    #endif
-
-    find_xors_based_on_long_clauses();
-    assert(runStats.foundXors == xors.size());
-
-    //clean them of equivalent XORs
-    clean_equivalent_xors(xors);
-    solver->xor_clauses_updated = true;
-
-    //Cleanup
-    for(ClOffset offset: occsimplifier->clauses) {
-        Clause* cl = solver->cl_alloc.ptr(offset);
-        cl->stats.marked_clause = false;
-    }
-
-    //Print stats
-    const bool time_out = (xor_find_time_limit < 0);
-    const double time_remain = float_div(xor_find_time_limit, orig_xor_find_time_limit);
-    runStats.findTime = cpuTime() - myTime;
-    runStats.time_outs += time_out;
-    solver->sumSearchStats.num_xors_found_last = xors.size();
-    print_found_xors();
-
-    if (solver->conf.verbosity) {
-        runStats.print_short(solver, time_remain);
-    }
-    globalStats += runStats;
-}
-
-void XorFinder::print_found_xors()
-{
-    if (solver->conf.verbosity >= 5) {
-        cout << "c Found XORs: " << endl;
-        for(vector<Xor>::const_iterator
-            it = xors.begin(), end = xors.end()
-            ; it != end
-            ; ++it
-        ) {
-            cout << "c " << *it << endl;
-        }
-    }
-}
-
-void XorFinder::add_xors_to_solver()
-{
-    solver->xorclauses = xors;
-    #if defined(SLOW_DEBUG) || defined(XOR_DEBUG)
-    for(const Xor& x: xors) {
-        for(uint32_t v: x) {
-            assert(solver->varData[v].removed == Removed::none);
-        }
-    }
-    #endif
-}
-
-void XorFinder::findXor(vector<Lit>& lits, const ClOffset offset, cl_abst_type abst)
-{
-    //Set this clause as the base for the XOR, fill 'seen'
-    xor_find_time_limit -= lits.size()/4+1;
-    poss_xor.setup(lits, offset, abst, occcnt);
-
-    //Run findXorMatch for the 2 smallest watchlists
-    Lit slit = lit_Undef;
-    Lit slit2 = lit_Undef;
-    uint32_t smallest = std::numeric_limits<uint32_t>::max();
-    uint32_t smallest2 = std::numeric_limits<uint32_t>::max();
-    for (size_t i = 0, end = lits.size(); i < end; i++) {
-        const Lit lit = lits[i];
-        uint32_t num = solver->watches[lit].size();
-        num += solver->watches[~lit].size();
-        if (num < smallest) {
-            slit2 = slit;
-            smallest2 = smallest;
-
-            slit = lit;
-            smallest = num;
-        } else if (num < smallest2) {
-            slit2 = lit;
-            smallest2 = num;
-        }
-    }
-    findXorMatch(solver->watches[slit], slit);
-    findXorMatch(solver->watches[~slit], ~slit);
-
-    if (lits.size() <= solver->conf.maxXorToFindSlow) {
-        findXorMatch(solver->watches[slit2], slit2);
-        findXorMatch(solver->watches[~slit2], ~slit2);
-    }
-
-    if (poss_xor.foundAll()) {
-        std::sort(lits.begin(), lits.end());
-        Xor found_xor(lits, poss_xor.getRHS());
-        #if defined(SLOW_DEBUG) || defined(XOR_DEBUG)
-        for(Lit lit: lits) {
-            assert(solver->varData[lit.var()].removed == Removed::none);
-        }
-        #endif
-
-        add_found_xor(found_xor);
-        for(ClOffset offs: poss_xor.get_offsets()) {
-            Clause* cl = solver->cl_alloc.ptr(offs);
-            assert(!cl->getRemoved());
-            cl->set_used_in_xor(true);
-        }
-    }
-    poss_xor.clear_seen(occcnt);
-}
-
-void XorFinder::add_found_xor(const Xor& found_xor)
-{
-    xors.push_back(found_xor);
-    runStats.foundXors++;
-    runStats.sumSizeXors += found_xor.size();
-    runStats.maxsize = std::max<uint32_t>(runStats.maxsize, found_xor.size());
-    runStats.minsize = std::min<uint32_t>(runStats.minsize, found_xor.size());
-}
-
-void XorFinder::findXorMatch(watch_subarray_const occ, const Lit wlit)
-{
-    xor_find_time_limit -= (int64_t)occ.size()/8+1;
-    for (const Watched& w: occ) {
-        if (w.isIdx()) {
-            continue;
-        }
-        assert(poss_xor.getSize() > 2);
-
-        if (w.isBin()) {
-            #ifdef SLOW_DEBUG
-            assert(occcnt[wlit.var()]);
-            #endif
-            if (!occcnt[w.lit2().var()]) {
-                goto end;
-            }
-
-            binvec.clear();
-            binvec.resize(2);
-            binvec[0] = w.lit2();
-            binvec[1] = wlit;
-            if (binvec[0] > binvec[1]) {
-                std::swap(binvec[0], binvec[1]);
-            }
-
-            xor_find_time_limit -= 1;
-            poss_xor.add(binvec, std::numeric_limits<ClOffset>::max(), varsMissing);
-            if (poss_xor.foundAll())
-                break;
-        } else {
-            if (w.getBlockedLit().toInt() == lit_Undef.toInt())
-                //Clauses are ordered, lit_Undef means it's larger than maxXorToFind
-                break;
-
-            if (w.getBlockedLit().toInt() == lit_Error.toInt())
-                //lit_Error means it's freed or removed, and it's ordered so no more
-                break;
-
-            if ((w.getBlockedLit().toInt() | poss_xor.getAbst()) != poss_xor.getAbst())
-                continue;
-
-            xor_find_time_limit -= 3;
-            const ClOffset offset = w.get_offset();
-            Clause& cl = *solver->cl_alloc.ptr(offset);
-            if (cl.freed() || cl.getRemoved()) {
-                //Clauses are ordered!!
-                break;
-            }
-
-            //Allow the clause to be smaller or equal in size
-            if (cl.size() > poss_xor.getSize()) {
-                //clauses are ordered!!
-                break;
-            }
-
-            //For longer clauses, don't the the fancy algo that can
-            //deal with incomplete XORs
-            if (cl.size() != poss_xor.getSize()
-                && poss_xor.getSize() > solver->conf.maxXorToFindSlow
-            ) {
-                break;
-            }
-
-            //Doesn't contain variables not in the original clause
-            #if defined(SLOW_DEBUG) || defined(XOR_DEBUG)
-            assert(cl.abst == calcAbstraction(cl));
-            #endif
-            if ((cl.abst | poss_xor.getAbst()) != poss_xor.getAbst())
-                continue;
-
-            //Check RHS, vars inside
-            bool rhs = true;
-            for (const Lit cl_lit :cl) {
-                //early-abort, contains literals not in original clause
-                if (!occcnt[cl_lit.var()])
-                    goto end;
-
-                rhs ^= cl_lit.sign();
-            }
-            //either the invertedness has to match, or the size must be smaller
-            if (rhs != poss_xor.getRHS() && cl.size() == poss_xor.getSize())
-                continue;
-
-            //If the size of this clause is the same of the base clause, then
-            //there is no point in using this clause as a base for another XOR
-            //because exactly the same things will be found.
-            if (cl.size() == poss_xor.getSize()) {
-                cl.stats.marked_clause = true;;
-            }
-
-            xor_find_time_limit -= cl.size()/4+1;
-            poss_xor.add(cl, offset, varsMissing);
-            if (poss_xor.foundAll())
-                break;
-        }
-        end:;
-    }
-
-    if (solver->conf.doCache &&
-        solver->conf.useCacheWhenFindingXors &&
-        !poss_xor.foundAll()
-    ) {
-        const TransCache& cache1 = solver->implCache[wlit];
-        for (const LitExtra litExtra: cache1.lits) {
-            const Lit otherlit = litExtra.getLit();
-            if (!occcnt[otherlit.var()]) {
-                continue;
-            }
-
-            binvec.clear();
-            binvec.resize(2);
-            binvec[0] = otherlit;
-            binvec[1] = wlit;
-            if (binvec[0] > binvec[1]) {
-                std::swap(binvec[0], binvec[1]);
-            }
-
-            xor_find_time_limit -= 1;
-            poss_xor.add(binvec, std::numeric_limits<ClOffset>::max(), varsMissing);
-            if (poss_xor.foundAll())
-                break;
-        }
     }
 }
 
@@ -586,7 +260,6 @@ bool XorFinder::xor_together_xors(vector<Xor>& this_xors)
     toClear.clear();
 
     solver->clean_occur_from_idx_types_only_smudged();
-    clean_xors_from_empty();
     double recur_time = cpuTime() - myTime;
         if (solver->conf.verbosity) {
         cout
@@ -623,24 +296,7 @@ bool XorFinder::xor_together_xors(vector<Xor>& this_xors)
     return solver->okay();
 }
 
-void XorFinder::clean_xors_from_empty()
-{
-    size_t i2 = 0;
-    for(size_t i = 0;i < xors.size(); i++) {
-        Xor& x = xors[i];
-        if (x.size() == 0
-            && x.rhs == false
-        ) {
-            //nothing, skip
-        } else {
-            xors[i2] = xors[i];
-            i2++;
-        }
-    }
-    xors.resize(i2);
-}
-
-bool XorFinder::add_new_truths_from_xors(vector<Xor>& this_xors, vector<Lit>* out_changed_occur)
+bool XorFinder::add_new_truths_from_xors(vector<Xor>& this_xors)
 {
     size_t origTrailSize  = solver->trail_size();
     size_t origBins = solver->binTri.redBins;
@@ -672,10 +328,7 @@ bool XorFinder::add_new_truths_from_xors(vector<Xor>& this_xors, vector<Lit>* ou
                     solver->ok = false;
                 } else if (solver->value(lit) == l_Undef) {
                     solver->enqueue(lit);
-                    if (out_changed_occur)
-                        solver->ok = solver->propagate_occur();
-                    else
-                        solver->ok = solver->propagate<true>().isNULL();
+                    solver->ok = solver->propagate<true>().isNULL();
                 }
                 if (!solver->ok) {
                     goto end;
@@ -686,25 +339,16 @@ bool XorFinder::add_new_truths_from_xors(vector<Xor>& this_xors, vector<Lit>* ou
             case 2: {
                 //RHS == 1 means both same is not allowed
                 vector<Lit> lits{Lit(x[0], false), Lit(x[1], true^x.rhs)};
-                solver->add_clause_int(lits, true, ClauseStats(), out_changed_occur != NULL);
+                solver->add_clause_int(lits, true, ClauseStats(), false);
                 if (!solver->ok) {
                     goto end;
                 }
                 lits = {Lit(x[0], true), Lit(x[1], false^x.rhs)};
-                solver->add_clause_int(lits, true, ClauseStats(), out_changed_occur != NULL);
+                solver->add_clause_int(lits, true, ClauseStats(), false);
                 if (!solver->ok) {
                     goto end;
                 }
-                if (out_changed_occur) {
-                    solver->ok = solver->propagate_occur();
-                } else {
-                    solver->ok = solver->propagate<true>().isNULL();
-                }
-
-                if (out_changed_occur) {
-                    out_changed_occur->push_back(Lit(x[0], false));
-                    out_changed_occur->push_back(Lit(x[1], false));
-                }
+                solver->ok = solver->propagate<true>().isNULL();
                 break;
             }
 
@@ -788,74 +432,9 @@ bool XorFinder::xor_has_interesting_var(const Xor& x)
     return false;
 }
 
-size_t XorFinder::mem_used() const
-{
-    size_t mem = 0;
-    mem += xors.capacity()*sizeof(Xor);
-
-    //Temporary
-    mem += tmpClause.capacity()*sizeof(Lit);
-    mem += varsMissing.capacity()*sizeof(uint32_t);
-
-    return mem;
-}
-
 void XorFinder::grab_mem()
 {
     occcnt.clear();
     occcnt.resize(solver->nVars(), 0);
 }
 
-void XorFinder::Stats::print_short(const Solver* solver, double time_remain) const
-{
-    cout
-    << "c [occ-xor] found " << std::setw(6) << foundXors
-    ;
-    if (foundXors > 0) {
-        cout
-        << " avg sz " << std::setw(3) << std::fixed << std::setprecision(1)
-        << float_div(sumSizeXors, foundXors)
-        << " min sz " << std::setw(2) << std::fixed << std::setprecision(1)
-        << minsize
-        << " max sz " << std::setw(2) << std::fixed << std::setprecision(1)
-        << maxsize;
-    }
-    cout
-    << solver->conf.print_times(findTime, time_outs, time_remain)
-    << endl;
-}
-
-void XorFinder::Stats::print() const
-{
-    cout << "c --------- XOR STATS ----------" << endl;
-    print_stats_line("c num XOR found on avg"
-        , float_div(foundXors, numCalls)
-        , "avg size"
-    );
-
-    print_stats_line("c XOR avg size"
-        , float_div(sumSizeXors, foundXors)
-    );
-
-    print_stats_line("c XOR finding time"
-        , findTime
-        , float_div(time_outs, numCalls)*100.0
-        , "time-out"
-    );
-    cout << "c --------- XOR STATS END ----------" << endl;
-}
-
-XorFinder::Stats& XorFinder::Stats::operator+=(const XorFinder::Stats& other)
-{
-    //Time
-    findTime += other.findTime;
-
-    //XOR
-    foundXors += other.foundXors;
-    sumSizeXors += other.sumSizeXors;
-
-    //Usefulness
-    time_outs += other.time_outs;
-
-    return *this;
-}

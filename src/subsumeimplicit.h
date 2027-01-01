@@ -29,7 +29,6 @@ THE SOFTWARE.
 #include "solvertypes.h"
 #include "cloffset.h"
 #include "watcharray.h"
-#include "touchlist.h"
 
 namespace CMSGen {
 
@@ -44,8 +43,7 @@ public:
     explicit SubsumeImplicit(Solver* solver);
     void subsume_implicit(bool check_stats = true, std::string caller = std::string());
     uint32_t subsume_at_watch(const uint32_t at,
-                              int64_t *timeAvail,
-                              TouchList* touched = NULL);
+                              int64_t *timeAvail);
 
     struct Stats {
         void clear()
@@ -89,7 +87,6 @@ private:
         , Watched* i
         , Watched*& j
         , int64_t* timeAvail
-        , TouchList* touched = NULL
     );
 };
 

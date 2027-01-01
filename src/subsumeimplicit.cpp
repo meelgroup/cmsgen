@@ -43,7 +43,6 @@ void SubsumeImplicit::try_subsume_bin(
     , Watched* i
     , Watched*& j
     , int64_t *timeAvail
-    , TouchList* touched
 ) {
     //Subsume bin with bin
     if (i->lit2() == lastLit2) {
@@ -56,9 +55,6 @@ void SubsumeImplicit::try_subsume_bin(
         *timeAvail -= 30;
         *timeAvail -= solver->watches[i->lit2()].size();
         removeWBin(solver->watches, i->lit2(), lit, i->red());
-        if (touched) {
-            touched->touch(i->lit2());
-        }
         if (i->red()) {
             solver->binTri.redBins--;
         } else {
@@ -76,8 +72,7 @@ void SubsumeImplicit::try_subsume_bin(
 }
 
 uint32_t SubsumeImplicit::subsume_at_watch(const uint32_t at,
-                                           int64_t* timeAvail,
-                                           TouchList* touched)
+                                           int64_t* timeAvail)
 {
     runStats.numWatchesLooked++;
     const Lit lit = Lit::toLit(at);
@@ -106,7 +101,7 @@ uint32_t SubsumeImplicit::subsume_at_watch(const uint32_t at,
                 break;
 
             case CMSGen::watch_binary_t:
-                try_subsume_bin(lit, i, j, timeAvail, touched);
+                try_subsume_bin(lit, i, j, timeAvail);
                 break;
 
             default:

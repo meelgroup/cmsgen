@@ -22,7 +22,6 @@ THE SOFTWARE.
 
 #include "completedetachreattacher.h"
 #include "solver.h"
-#include "varreplacer.h"
 #include "clausecleaner.h"
 #include "clauseallocator.h"
 

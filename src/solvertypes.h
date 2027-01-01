@@ -72,29 +72,6 @@ inline std::string restart_type_to_short_string(const Restart type)
         return "ERR: undefined!";
 }
 
-//Removed by which algorithm. NONE = not eliminated
-enum class Removed : unsigned char {
-    none
-    , elimed
-    , replaced
-};
-
-inline std::string removed_type_to_string(const Removed removed) {
-    switch(removed) {
-        case Removed::none:
-            return "not removed";
-
-        case Removed::elimed:
-            return "variable elimination";
-
-        case Removed::replaced:
-            return "variable replacement";
-    }
-
-    assert(false && "oops, one of the elim types has no string name");
-    return "Oops, undefined!";
-}
-
 class BinaryClause {
     public:
         BinaryClause(const Lit _lit1, const Lit _lit2, const bool _red) :

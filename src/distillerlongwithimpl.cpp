@@ -139,35 +139,6 @@ bool DistillerLongWithImpl::subsume_clause_with_watch(
     return false;
 }
 
-bool DistillerLongWithImpl::str_and_sub_clause_with_cache(const Lit lit, const bool alsoStrengthen)
-{
-    if (solver->conf.doCache
-        && seen[lit.toInt()] //We haven't yet removed this literal from the clause
-     ) {
-        timeAvailable -= (1+(int)alsoStrengthen)*(long)solver->implCache[lit].lits.size();
-        for (const LitExtra elit: solver->implCache[lit].lits) {
-             if (alsoStrengthen
-                && seen[(~(elit.getLit())).toInt()]
-            ) {
-                seen[(~(elit.getLit())).toInt()] = 0;
-                thisRemLitCache++;
-             }
-
-             if (seen2[elit.getLit().toInt()]
-                 && elit.getOnlyIrredBin()
-             ) {
-                 isSubsumed = true;
-                 cache_based_data.subCache++;
-                 return true;
-             }
-         }
-
-         return false;
-     }
-
-     return false;
-}
-
 void DistillerLongWithImpl::str_and_sub_using_watch(
     Clause& cl
     , const Lit lit
@@ -196,41 +167,6 @@ void DistillerLongWithImpl::str_and_sub_using_watch(
     }
 }
 
-void DistillerLongWithImpl::try_subsuming_by_stamping(const bool red)
-{
-    if (solver->conf.doStamp
-        && solver->conf.otfHyperbin
-        && !isSubsumed
-        && !red
-    ) {
-        timeAvailable -= (long)lits2.size()*3 + 10;
-        if (solver->stamp.stampBasedClRem(lits2)) {
-            isSubsumed = true;
-            cache_based_data.subsumedStamp++;
-        }
-    }
-}
-
-void DistillerLongWithImpl::remove_lits_through_stamping_red()
-{
-    if (lits.size() > 1) {
-        timeAvailable -= (long)lits.size()*3 + 10;
-        std::pair<size_t, size_t> tmp = solver->stamp.stampBasedLitRem(lits, STAMP_RED);
-        cache_based_data.remLitTimeStampTotal += tmp.first;
-        cache_based_data.remLitTimeStampTotalInv += tmp.second;
-    }
-}
-
-void DistillerLongWithImpl::remove_lits_through_stamping_irred()
-{
-    if (lits.size() > 1) {
-        timeAvailable -= (long)lits.size()*3 + 10;
-        std::pair<size_t, size_t> tmp = solver->stamp.stampBasedLitRem(lits, STAMP_IRRED);
-        cache_based_data.remLitTimeStampTotal += tmp.first;
-        cache_based_data.remLitTimeStampTotalInv += tmp.second;
-    }
-}
-
 void DistillerLongWithImpl::strsub_with_cache_and_watch(
     bool alsoStrengthen
     , Clause& cl
@@ -246,10 +182,6 @@ void DistillerLongWithImpl::strsub_with_cache_and_watch(
         if (lit2 < end) {
             solver->watches.prefetch(lit2->toInt());
         }
-
-        bool subsumed = str_and_sub_clause_with_cache(*lit, alsoStrengthen);
-        if (subsumed)
-            break;
 
         str_and_sub_using_watch(cl, *lit, alsoStrengthen);
     }
@@ -284,9 +216,6 @@ bool DistillerLongWithImpl::sub_str_cl_with_cache_watch_stamp(
     }
 
     strsub_with_cache_and_watch(alsoStrengthen, cl);
-    if (solver->stamp.stampingTime != 0) {
-        try_subsuming_by_stamping(red);
-    }
 
     //Clear 'seen2'
     timeAvailable -= (long)lits2.size()*3;
@@ -308,13 +237,6 @@ bool DistillerLongWithImpl::sub_str_cl_with_cache_watch_stamp(
 
     if (isSubsumed)
         return true;
-
-    if (alsoStrengthen
-        && solver->conf.doStamp
-    ) {
-        remove_lits_through_stamping_red();
-        remove_lits_through_stamping_irred();
-    }
 
     //Nothing to do
     if (lits.size() == cl.size()) {

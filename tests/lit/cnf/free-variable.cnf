@@ -1,0 +1,3 @@
+c RUN: %run %s --samples 500 --solutions 4 --share 3 0.4 0.6
+p cnf 3 1
+-2 0

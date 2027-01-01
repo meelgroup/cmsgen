@@ -29,6 +29,7 @@ THE SOFTWARE.
 #include <thread>
 #include <mutex>
 #include <atomic>
+#include <iostream>
 using std::thread;
 
 #define CACHE_SIZE 10ULL*1000ULL*1000UL
@@ -291,6 +292,13 @@ DLL_PUBLIC void SATSolver::set_allow_otf_gauss()
     #endif
 }
 
+DLL_PUBLIC void SATSolver::set_resample(uint32_t k)
+{
+    for (Solver* s : data->solvers) {
+        s->conf.resample = k;
+    }
+}
+
 DLL_PUBLIC void SATSolver::set_sampling_vars(vector<uint32_t>* sampl_vars)
 {
     for (size_t i = 0; i < data->solvers.size(); ++i) {
@@ -395,7 +403,7 @@ struct OneThreadCalc
         data_for_thread.cpu_times[tid] = cpuTime();
         if (print_thread_start_and_finish) {
             data_for_thread.update_mutex->lock();
-            ios::fmtflags f(cout.flags());
+            std::ios::fmtflags f(cout.flags());
             cout << "c Finished thread " << tid << " with result: " << ret
             << " T-diff: " << std::fixed << std::setprecision(2)
             << (data_for_thread.cpu_times[tid]-start_time)

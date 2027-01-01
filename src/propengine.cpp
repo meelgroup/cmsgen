@@ -102,7 +102,6 @@ void PropEngine::attachClause(
 
     #ifdef DEBUG_ATTACH
     for (uint32_t i = 0; i < c.size(); i++) {
-        assert(varData[c[i].var()].removed == Removed::none);
     }
     #endif //DEBUG_ATTACH
 
@@ -524,20 +523,4 @@ bool PropEngine::propagate_long_clause_occur(const ClOffset offset)
 
     enqueue(lastUndef);
     return true;
-}
-
-void PropEngine::save_state(SimpleOutFile& f) const
-{
-    f.put_vector(trail);
-    f.put_uint32_t(qhead);
-
-    CNF::save_state(f);
-}
-
-void PropEngine::load_state(SimpleInFile& f)
-{
-    f.get_vector(trail);
-    qhead = f.get_uint32_t();
-
-    CNF::load_state(f);
 }

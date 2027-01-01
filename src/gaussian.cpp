@@ -38,7 +38,6 @@ THE SOFTWARE.
 #include "propby.h"
 #include "solver.h"
 #include "time_mem.h"
-#include "varreplacer.h"
 #include "xorfinder.h"
 
 using std::cout;
@@ -220,7 +219,7 @@ bool EGaussian::clean_xors()
     for(Xor& x: xorclauses) {
         solver->clean_xor_vars_no_prop(x.get_vars(), x.rhs);
     }
-    XorFinder f(NULL, solver);
+    XorFinder f(solver);
     if (!f.add_new_truths_from_xors(xorclauses))
         return false;
 

@@ -216,8 +216,6 @@ protected:
     template<class T> uint32_t calc_glue(const T& ps);
 
     //For state saving
-    void save_state(SimpleOutFile& f) const;
-    void load_state(SimpleInFile& f);
 
     //Stats for conflicts
     ConflCausedBy lastConflictCausedBy;
@@ -464,7 +462,6 @@ void PropEngine::enqueue(const Lit p, const PropBy from)
 
     #ifdef ENQUEUE_DEBUG
     assert(trail.size() <= nVarsOuter());
-    assert(varData[p.var()].removed == Removed::none);
     #endif
 
     const uint32_t v = p.var();
@@ -507,8 +504,6 @@ inline void PropEngine::attach_bin_clause(
         assert(value(lit2) == l_Undef || value(lit2) == l_False);
     }
 
-    assert(varData[lit1.var()].removed == Removed::none);
-    assert(varData[lit2.var()].removed == Removed::none);
     #endif //DEBUG_ATTACH
 
     watches[lit1].push(Watched(lit2, red));

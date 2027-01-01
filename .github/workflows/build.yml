@@ -46,7 +46,7 @@ jobs:
       working-directory: project
       run: |
         pip install .
-        python python/tests/test_weights.py
+        python -m unittest discover -s python/tests
 
     - name: Upload Artifact - Linux x86_64
       if: contains(matrix.os, 'ubuntu') && matrix.staticcompile == 'ON' && !contains(matrix.os, 'arm')

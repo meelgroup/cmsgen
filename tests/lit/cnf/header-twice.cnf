@@ -1,0 +1,4 @@
+c RUN: %run %s --code 255 --output "found twice"
+p cnf 2 1
+p cnf 2 1
+1 2 0

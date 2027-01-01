@@ -1,0 +1,6 @@
+c RUN: %run %s --code 20 --output "s UNSATISFIABLE|unsatisfiable"
+p cnf 2 4
+1 2 0
+-1 2 0
+1 -2 0
+-1 -2 0

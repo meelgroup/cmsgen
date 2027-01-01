@@ -28,8 +28,6 @@ THE SOFTWARE.
 #include "propengine.h"
 #include "solvertypes.h"
 #include "time_mem.h"
-#include "hyperengine.h"
-#include "simplefile.h"
 #include "searchstats.h"
 #include "gqueuedata.h"
 
@@ -42,19 +40,12 @@ namespace CMSGen {
 
 class Solver;
 class SQLStats;
-class VarReplacer;
 class EGaussian;
 class DistillerLong;
 
 using std::string;
 using std::cout;
 using std::endl;
-
-struct OTFClause
-{
-    Lit lits[3];
-    unsigned size;
-};
 
 struct VariableVariance
 {
@@ -64,7 +55,7 @@ struct VariableVariance
     double avgTrailLevelVar = 0;
 };
 
-class Searcher : public HyperEngine
+class Searcher : public PropEngine
 {
     public:
         Searcher(const SolverConf* _conf, Solver* solver, std::atomic<bool>* _must_interrupt_inter);
@@ -83,8 +74,6 @@ class Searcher : public HyperEngine
 
 
         vector<lbool>  model;
-        vector<Lit>    decisions_reaching_model; // the decisions needed to reach current model
-        bool           decisions_reaching_model_valid = false;
         vector<Lit>   conflict;     ///<If problem is unsatisfiable (possibly under assumptions), this vector represent the final conflict clause expressed in the assumptions.
         template<bool update_bogoprops>
         PropBy propagate();
@@ -103,8 +92,6 @@ class Searcher : public HyperEngine
         uint64_t sumRestarts() const;
         const SearchHist& getHistory() const;
 
-        size_t hyper_bin_res_all(const bool check_for_set_values = true);
-        std::pair<size_t, size_t> remove_useless_bins(bool except_marked = false);
 
         ///Returns 0 if not inside, 1 if TRUE and 2 if FALSE
         lbool var_inside_assumptions(const uint32_t var) const
@@ -177,6 +164,15 @@ class Searcher : public HyperEngine
         );
 
     protected:
+        double log_lit_weight(const Lit lit) const;
+        double log_decision_prob = 0; //of the decisions that led to the last model
+        vector<Lit> model_decisions; //outer numbering
+        bool must_sort_guided_order = true;
+        bool had_conflict = false; //since the first decision
+        uint32_t num_tries = 0;
+        uint32_t tries_limit = 1024;
+        bool use_learnt = false;
+        void learn_from_decisions(const vector<Lit>& decisions, double prob);
         void new_var(const bool bva, const uint32_t orig_outer) override;
         void new_vars(const size_t n) override;
         void save_on_var_memory();
@@ -242,13 +238,8 @@ class Searcher : public HyperEngine
         void  attach_and_enqueue_learnt_clause(Clause* cl, bool enq = true);
         void  print_learning_debug_info() const;
         void  print_learnt_clause() const;
-        template<bool update_bogoprops>
-        void  add_otf_subsume_long_clauses();
-        template<bool update_bogoprops>
-        void  add_otf_subsume_implicit_clause();
-        Clause* handle_last_confl_otf_subsumption(
-            Clause* cl
-            , const uint32_t glue
+        Clause* create_red_clause(
+            const uint32_t glue
             , const bool decision_cl
         );
         template<bool update_bogoprops>
@@ -280,7 +271,7 @@ class Searcher : public HyperEngine
         vector<Lit> learnt_clause;
         vector<Lit> decision_clause;
         template<bool update_bogoprops>
-        Clause* analyze_conflict(
+        void analyze_conflict(
             PropBy confl //The conflict that we are investigating
             , uint32_t& out_btlevel  //backtrack level
             , uint32_t &glue         //glue of the learnt clause
@@ -294,10 +285,9 @@ class Searcher : public HyperEngine
         size_t find_backtrack_level_of_learnt();
         template<bool update_bogoprops>
         void bump_var_activities_based_on_implied_by_learnts(const uint32_t backtrack_level);
-        Clause* otf_subsume_last_resolved_clause(Clause* last_resolved_long_cl);
         void print_debug_resolution_data(const PropBy confl);
         template<bool update_bogoprops>
-        Clause* create_learnt_clause(PropBy confl);
+        void create_learnt_clause(PropBy confl);
         int pathC;
 
         vector<uint32_t> implied_by_learnts; //for glue-based extra var activity bumping
@@ -309,8 +299,6 @@ class Searcher : public HyperEngine
         void insert_var_order_all(const uint32_t x);  ///< Insert a variable in all heaps
 
 
-        uint64_t more_red_minim_limit_binary_actual;
-        uint64_t more_red_minim_limit_cache_actual;
         const SearchStats& get_stats() const;
         size_t mem_used() const;
 
@@ -325,26 +313,14 @@ class Searcher : public HyperEngine
     private:
         //////////////
         // Conflict minimisation
-        bool litRedundant(Lit p, uint32_t abstract_levels);
-        void recursiveConfClauseMin();
         void normalClMinim();
-        MyStack<Lit> analyze_stack;
-        uint32_t        abstractLevel(const uint32_t x) const;
 
-        //OTF subsumption during learning
-        vector<ClOffset> otf_subsuming_long_cls;
-        vector<OTFClause> otf_subsuming_short_cls;
-        void check_otf_subsume(const ClOffset offset, Clause& cl);
-        void create_otf_subsuming_implicit_clause(const Clause& cl);
-        void create_otf_subsuming_long_clause(Clause& cl, ClOffset offset);
         template<bool update_bogoprops>
         Clause* add_literals_from_confl_to_learnt(const PropBy confl, const Lit p);
         void debug_print_resolving_clause(const PropBy confl) const;
         template<bool update_bogoprops>
         void add_lit_to_learnt(Lit lit);
         void analyze_final_confl_with_assumptions(const Lit p, vector<Lit>& out_conflict);
-        size_t tmp_learnt_clause_size;
-        cl_abst_type tmp_learnt_clause_abst;
 
         //Restarts
         uint64_t max_confl_per_search_solve_call;
@@ -355,25 +331,11 @@ class Searcher : public HyperEngine
         double luby(double y, int x);
         void adjust_phases_restarts();
 
-        void print_solution_varreplace_status() const;
 
         ////////////
         // Transitive on-the-fly self-subsuming resolution
-        void   minimise_redundant_more_more(vector<Lit>& cl);
-        void   binary_based_morem_minim(vector<Lit>& cl);
-        void   cache_based_morem_minim(vector<Lit>& cl);
-        void   stamp_based_morem_minim(vector<Lit>& cl);
 
         //Variable activities
-        struct VarFilter { ///Filter out vars that have been set or is not decision from heap
-            const Searcher* cc;
-            const Solver* solver;
-            VarFilter(const Searcher* _cc, Solver* _solver) :
-                cc(_cc)
-                ,solver(_solver)
-            {}
-            bool operator()(uint32_t var) const;
-        };
         friend class Gaussian;
         friend class DistillerLong;
         #ifdef CMS_TESTING_ENABLED
@@ -405,22 +367,21 @@ class Searcher : public HyperEngine
 
         //Picking polarity when doing decision
         bool     pick_polarity(const uint32_t var);
+        uint32_t pick_guided_var();
+        void sort_guided_order();
+        void count_props_of_last_decision();
+        vector<uint32_t> guided_order;
+        size_t guided_at = 0;
+        uint32_t guided_level = 0;
+        bool props_to_count = false;
 
         //Last time we clean()-ed the clauses, the number of zero-depth assigns was this many
         size_t   lastCleanZeroDepthAssigns;
 
-        //Used for on-the-fly subsumption. Does A subsume B?
-        //Uses 'seen' to do its work
-        bool subset(const vector<Lit>& A, const Clause& B);
 
         double   startTime; ///<When solve() was started
         SearchStats stats;
 };
-
-inline uint32_t Searcher::abstractLevel(const uint32_t x) const
-{
-    return ((uint32_t)1) << (varData[x].level & 31);
-}
 
 inline const SearchStats& Searcher::get_stats() const
 {
@@ -483,13 +444,33 @@ inline void Searcher::decayClauseAct()
     cla_inc *= (1 / conf.clause_decay);
 }
 
+inline double Searcher::log_lit_weight(const Lit lit) const
+{
+    const double w = varData[lit.var()].weight;
+    return std::log(std::max(lit.sign() ? 1.0-w : w, 1e-300));
+}
+
 inline bool Searcher::pick_polarity(const uint32_t var)
 {
     switch(conf.polarity_mode) {
         case PolarityMode::polarmode_weighted: {
             std::uniform_real_distribution<double> unif_dbl(0.0, 1.0);
             double rnd = unif_dbl(mtrand);
-            return rnd < varData[var].weight;
+            VarData& vd = varData[var];
+            double prob = vd.weight;
+            double learnt = prob;
+            if (conf.resample > 1 && prob > 0 && prob < 1) {
+                if (decisionLevel() <= assumptions.size()) {
+                    use_learnt = unif_dbl(mtrand) < 0.5;
+                }
+                learnt = 0.95*(vd.fair_true + 4*prob)/(vd.fair_decided + 4) + 0.05*prob;
+                if (use_learnt) {
+                    prob = learnt;
+                }
+            }
+            const bool ret = rnd < prob;
+            vd.learnt_prob = ret ? learnt : 1-learnt;
+            return ret;
         }
 
         default:
