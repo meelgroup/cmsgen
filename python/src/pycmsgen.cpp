@@ -113,7 +113,7 @@ static int convert_lit_to_sign_and_var(PyObject* lit, long& var, bool& sign)
         return 0;
     }
 
-    long val = PyLong_AsLong(lit);
+    long long val = PyLong_AsLongLong(lit);
     if (val == 0) {
         PyErr_SetString(PyExc_ValueError, "non-zero integer expected");
         return 0;
@@ -121,7 +121,7 @@ static int convert_lit_to_sign_and_var(PyObject* lit, long& var, bool& sign)
     if (val > std::numeric_limits<int>::max()/2
         || val < std::numeric_limits<int>::min()/2
     ) {
-        PyErr_Format(PyExc_ValueError, "integer %ld is too small or too large", val);
+        PyErr_Format(PyExc_ValueError, "integer %lld is too small or too large", val);
         return 0;
     }
 
@@ -303,18 +303,18 @@ static int _add_clauses_from_array(Solver *self, const size_t array_length, cons
         return 0;
     }
     size_t k = 0;
-    long val = 0;
     std::vector<Lit>& lits = self->tmp_cl_lits;
-    for (val = (long) array[k]; k < array_length; val = (long) array[++k]) {
+    for (; k < array_length; k++) {
         lits.clear();
         long int max_var = 0;
-        for (; k < array_length && val != 0; val = (long) array[++k]) {
+        for (; array[k] != 0; k++) {
+            const long long val = array[k];
             long var;
             bool sign;
             if (val > std::numeric_limits<int>::max()/2
                 || val < std::numeric_limits<int>::min()/2
             ) {
-                PyErr_Format(PyExc_ValueError, "integer %ld is too small or too large", val);
+                PyErr_Format(PyExc_ValueError, "integer %lld is too small or too large", val);
                 return 0;
             }
 
