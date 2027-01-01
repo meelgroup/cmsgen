@@ -56,7 +56,7 @@ def sample(a, rng, tmp, nvars, clauses, solutions, num):
     ret = []
     while len(ret) < num:
         seed, batch = rng.randrange(1 << 31), min(a.batch, num - len(ret))
-        rows = spur(cnf, tmp, seed, batch)[0] if a.sampler == "spur" else cmsgen(a, cnf, tmp, seed, batch)
+        rows = spur(cnf, tmp, seed, batch)[0] if a.sampler == "spur" else cmsgen(a, cnf, tmp, seed, batch, a.tout)
         ret += [sum(1 << v for v, x in enumerate(r, 1) if x) for r in rows.tolist()]
     return ret
 
@@ -95,7 +95,10 @@ def one(job):
         return None
     num = max(1000, a.percell * len(solutions))
     with tempfile.TemporaryDirectory() as tmp:
-        samples = sample(a, rng, tmp, nvars, clauses, solutions, num)
+        try:
+            samples = sample(a, rng, tmp, nvars, clauses, solutions, num)
+        except subprocess.TimeoutExpired:
+            return None
     if not set(samples) <= set(solutions):
         raise RuntimeError(f"wrong sample: {name}, seed {seed}")
     ps = p_values(solutions, samples)
@@ -117,7 +120,7 @@ def main():
                    "related/urs_test/datasets/omega. Compares with SPUR, and distance is that of the worst variable")
     p.add_argument("--maxsamples", type=int, default=10000,
                    help="with --dir: skip birthday and GOF on CNFs for which they need more samples")
-    p.add_argument("--tout", type=float, default=20, help="with --dir: skip a CNF if a call takes longer")
+    p.add_argument("--tout", type=float, default=20, help="skip a CNF if a call takes longer")
     p.add_argument("--alpha", type=float, default=0.01)
     p.add_argument("--history", help="append the results to this file, as JSON lines, and compare with its last ones")
     p.add_argument("--jobs", type=int, default=os.cpu_count())
