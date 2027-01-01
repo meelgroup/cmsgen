@@ -80,8 +80,8 @@ forces two of them to be equal), the samples can be noticeably off from the
 weighted distribution.
 
 CMSGen favours solutions that it can reach with few decisions. To counter this,
-each sample is picked from 16 candidates. Use `--resample K` to change that: a
-larger `K` is closer to the uniform (or weighted) distribution but slower, and
+each sample is picked from 16 candidates, or up to 16 times more if they turn out
+to be too unevenly distributed. Use `--resample K` to change the 16: a larger `K` is closer to the uniform (or weighted) distribution but slower, and
 `--resample 1` is the fastest and the most biased.
 `fuzzer/urs.py` measures how far the samples are from uniform.
 

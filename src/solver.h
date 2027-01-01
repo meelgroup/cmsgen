@@ -245,6 +245,14 @@ class Solver : public Searcher
         void handle_found_solution(const lbool status, const bool only_indep_solution);
         lbool solve_once(const vector<Lit>* _assumptions, const bool only_sampling_solution);
         double log_model_weight() const;
+        uint32_t num_candidates() const;
+        void update_candidate_stats(const vector<double>& log_weights);
+
+        //Of the weights of all candidates so far, divided by e^log_weight_scale. Old ones fade away.
+        double log_weight_scale = 0;
+        double sum_candidates = 0;
+        double sum_weights = 0;
+        double sum_sq_weights = 0;
         void add_every_combination_xor(const vector<Lit>& lits, bool attach, bool addDrat);
         void add_xor_clause_inter_cleaned_cut(const vector<Lit>& lits, bool attach, bool addDrat);
         unsigned num_bits_set(const size_t x, const unsigned max_size) const;

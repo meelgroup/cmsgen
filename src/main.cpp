@@ -213,7 +213,7 @@ void Main::add_supported_options() {
             conf.resample = k;
         })
         .default_value(conf.resample)
-        .help("Pick each sample from this many candidates: closer to uniform, but this many times slower");
+        .help("Pick each sample from this many candidates, or up to 16 times more if needed: closer to uniform, but slower. 1: off");
     program.add_argument("--samplefile")
         .action([&](const auto& a) {resultFilename = a;})
         .help("Write sample(s) to this file");

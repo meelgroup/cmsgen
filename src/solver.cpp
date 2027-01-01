@@ -798,6 +798,41 @@ double Solver::log_model_weight() const
     return ret;
 }
 
+// If few of the candidates have most of the weight, more candidates are needed. This must only depend on
+// earlier samples: to stop when the current candidates look good would be a bias of its own.
+uint32_t Solver::num_candidates() const
+{
+    if (sum_sq_weights == 0) {
+        return conf.resample;
+    }
+    const double useful = sum_weights*sum_weights/(sum_candidates*sum_sq_weights);
+    const double wanted = conf.resample/2.0/useful;
+    return std::min<double>(std::max<double>(wanted, conf.resample), (double)conf.resample*conf.max_resample_mult);
+}
+
+void Solver::update_candidate_stats(const vector<double>& log_weights)
+{
+    const double top = *std::max_element(log_weights.begin(), log_weights.end());
+    if (sum_sq_weights == 0) {
+        log_weight_scale = top;
+    } else if (top > log_weight_scale) {
+        const double shrink = std::exp(log_weight_scale-top);
+        sum_weights *= shrink;
+        sum_sq_weights *= shrink*shrink;
+        log_weight_scale = top;
+    }
+    const double fade = 0.98;
+    sum_candidates *= fade;
+    sum_weights *= fade;
+    sum_sq_weights *= fade;
+    for (const double log_w: log_weights) {
+        const double w = std::exp(log_w-log_weight_scale);
+        sum_candidates++;
+        sum_weights += w;
+        sum_sq_weights += w*w;
+    }
+}
+
 // A solution is found with the probability of its decisions, which favours those that need few.
 // Picking from some candidates by (wanted probability)/(probability of the decisions) counters that.
 lbool Solver::solve_with_assumptions(
@@ -815,7 +850,8 @@ lbool Solver::solve_with_assumptions(
     vector<std::pair<double, vector<Lit>>> candidates;
     double log_sum = 0;
     must_sort_guided_order = true;
-    for (uint32_t i = 0; i < conf.resample; i++) {
+    const uint32_t num = num_candidates();
+    for (uint32_t i = 0; i < num; i++) {
         conf.max_confl = max_confl;
         conf.maxTime = max_time;
         const lbool ret = solve_once(_assumptions, only_sampling_solution);
@@ -833,9 +869,12 @@ lbool Solver::solve_with_assumptions(
         }
         candidates.emplace_back(log_w, model_decisions);
     }
+    vector<double> log_weights;
     for (const auto& c: candidates) {
+        log_weights.push_back(c.first);
         learn_from_decisions(c.second, std::exp(c.first-log_sum));
     }
+    update_candidate_stats(log_weights);
     model = best;
     return l_True;
 }
