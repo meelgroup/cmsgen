@@ -84,6 +84,8 @@ def one(job):
         except subprocess.TimeoutExpired:
             pass  # use the samples that we have
         took = time.monotonic() - start
+        if not os.path.exists(out):
+            return name, f"skipped, no samples in {took:.1f} s", None
         with open(out) as f:
             samples = [set(map(int, line.split())) for line in f if line.endswith(" 0\n")]
         for s in random.Random(seed).sample(samples, min(5, len(samples))):

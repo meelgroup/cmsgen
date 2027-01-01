@@ -17,6 +17,16 @@ from uniformity import TESTS, combine
 OMEGA = os.path.join(fuzz.HERE, "related", "urs_test", "datasets", "omega")
 
 
+def attempt(job):
+    """Counts as not finished if the sampler fails, but says so"""
+    run, args = job
+    try:
+        return run(args)
+    except RuntimeError as e:
+        print(e, file=sys.stderr, flush=True)
+        return None
+
+
 def barbarik(job):
     a, name, seed = job
     with tempfile.TemporaryDirectory() as tmp:
@@ -92,8 +102,8 @@ def main():
             sha.bin = a.wrapper
             small = [(b, g, s) for g in fuzz.GENERATORS for s in range(1, a.seeds + 1)]
             possible = sum(len(fuzz.enumerate_solutions(*fuzz.generate(g, s, False, 10)) or []) > 1 for _, g, s in small)
-            row = [name] + tests(pool.map(urs.one, small, chunksize=1), possible)
-            row += tests(pool.map(urs.one_file, [(b, None, f) for f in real], chunksize=1), len(real))
+            row = [name] + tests(pool.map(attempt, [(urs.one, x) for x in small], chunksize=1), possible)
+            row += tests(pool.map(attempt, [(urs.one_file, (b, None, f)) for f in real], chunksize=1), len(real))
             codes = [c for c in threads.map(barbarik, [(b, "brummayer", s) for s in range(1, 31)], chunksize=1) if c]
             row.append(", ".join(f"{codes.count(c)} {c}" for c in ("accept", "reject", "timeout", "error") if c in codes))
             counts = [c for _, _, c in threads.map(sha_switch.one, [(sha, r, 8, s) for r in (16, 18) for s in range(1, 6)],
