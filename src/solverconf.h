@@ -165,7 +165,7 @@ class DLL_PUBLIC SolverConf
         double   blocking_restart_multip;
         int      broken_glue_restart;
         int      fixed_restart_num_confl;
-        uint32_t resample = 1;
+        uint32_t resample = 16;
         double   local_glue_multiplier; //how much more glue-based restarts relative to geom
         unsigned  shortTermHistorySize; ///< Rolling avg. glue window size
         unsigned lower_bound_for_blocking_restart;

@@ -1,5 +1,5 @@
-c RUN: %run %s --samples 2000 --solutions 3 --share 1 0.57 0.68 --share 2 0.57 0.68
-c RUN: %run %s --args "--resample 16" --samples 4000 --solutions 3 --share 1 0.64 0.70 --share 2 0.64 0.70
+c RUN: %run %s --args "--resample 1" --samples 4000 --solutions 3 --share 1 0.59 0.66 --share 2 0.59 0.66
+c RUN: %run %s --samples 4000 --solutions 3 --share 1 0.64 0.70 --share 2 0.64 0.70
 c RUN: %run %s --args "--resample 0" --code 255 --output "must be at least 1"
 p cnf 2 1
 1 2 0

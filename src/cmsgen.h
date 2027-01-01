@@ -79,7 +79,7 @@ namespace CMSGen {
         void set_max_confl(int64_t max_confl); //max conflict to run to on next solve() call
         void set_verbosity(unsigned verbosity = 0); //default is 0, silent
         void set_no_simplify(); //never simplify
-        void set_resample(uint32_t k); //each solve() picks from k solutions, closer to uniform but k times slower. Default: 1
+        void set_resample(uint32_t k); //each solve() picks from k solutions, closer to uniform but k times slower. Default: 16
         void set_sampling_vars(std::vector<uint32_t>* sampl_vars);
         void set_timeout_all_calls(double secs); //max timeout on all subsequent solve() or simplify
 
