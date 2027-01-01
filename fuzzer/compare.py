@@ -12,6 +12,8 @@ from multiprocessing.pool import Pool, ThreadPool
 import fuzz
 import sha_switch
 import urs
+from scipy.stats import binomtest
+
 from uniformity import TESTS, combine
 
 OMEGA = os.path.join(fuzz.HERE, "related", "urs_test", "datasets", "omega")
@@ -57,14 +59,15 @@ def speed(job):
         return time.monotonic() - start if r.returncode == 10 else None
 
 
+def rejected(rs, test):
+    """Rejected/tested, * if they are rejected together"""
+    p, ps = combine(rs, test)
+    return f"{sum(q <= 0.01 for q in ps)}/{len(ps)}{'*' if p <= 0.01 else ''}" if ps else "-"
+
+
 def tests(rs, total):
-    """Rejected/tested for each test, * if they are rejected together"""
     rs = [r for r in rs if r]
-    out = []
-    for t in TESTS:
-        p, ps = combine(rs, t)
-        out.append(f"{sum(q <= 0.01 for q in ps)}/{len(ps)}{'*' if p <= 0.01 else ''}" if ps else "-")
-    return [f"{len(rs)}/{total}"] + out
+    return [f"{len(rs)}/{total}"] + [rejected(rs, t) for t in TESTS]
 
 
 def main():
@@ -74,17 +77,19 @@ def main():
     p.add_argument("--tout", type=float, default=10, help="limit for each call of a sampler, in seconds")
     p.add_argument("--seeds", type=int, default=30, help="small CNFs for each generator")
     p.add_argument("--real", type=int, default=3, help="use each Nth of the real CNFs")
+    p.add_argument("--parts", default="small,real,barbarik,sha,speed", help="which columns to fill")
     p.add_argument("--jobs", type=int, default=(os.cpu_count() + 1) // 2)
     a = p.parse_args()
     a.bin = os.path.abspath(a.bin)
     a.batch, a.percell, a.maxsamples = 1000, 10, 10000
+    parts = a.parts.split(",")
     fuzz.build_biere()
     sha_switch.build()
     real = sorted(os.path.join(d, f) for d, _, fs in os.walk(OMEGA) for f in fs if f.endswith((".cnf", ".dimacs")))[::a.real]
     sha = argparse.Namespace(**vars(a), cms=os.path.join(fuzz.HERE, "../../cryptominisat/build/cryptominisat5"),
                              logsols=6, maxsol=2000, samples=200, maxz=4, resample=None)
 
-    names = ["sampler", "small CNFs", *TESTS, "real CNFs", *TESTS, "ScalBarbarik", "SHA-1 easy side (want)", "500 samples"]
+    names = ["sampler", "small CNFs", *TESTS, "real CNFs", *TESTS, "ScalBarbarik", "SHA-1", "500 samples, median over the real CNFs"]
     print("| " + " | ".join(names) + " |\n|" + "---|" * len(names), flush=True)
     for name in a.samplers.split(","):
         with tempfile.TemporaryDirectory() as tmp, Pool(a.jobs) as pool, ThreadPool(a.jobs) as threads:
@@ -100,21 +105,20 @@ def main():
                 os.chmod(a.wrapper, 0o755)
             b = argparse.Namespace(**{**vars(a), "bin": a.wrapper})
             sha.bin = a.wrapper
-            small = [(b, g, s) for g in fuzz.GENERATORS for s in range(1, a.seeds + 1)]
+            small = [(b, g, s) for g in fuzz.GENERATORS for s in range(1, a.seeds + 1)] if "small" in parts else []
             possible = sum(len(fuzz.enumerate_solutions(*fuzz.generate(g, s, False, 10)) or []) > 1 for _, g, s in small)
             row = [name] + tests(pool.map(attempt, [(urs.one, x) for x in small], chunksize=1), possible)
-            row += tests(pool.map(attempt, [(urs.one_file, (b, None, f)) for f in real], chunksize=1), len(real))
-            codes = [c for c in threads.map(barbarik, [(b, "brummayer", s) for s in range(1, 31)], chunksize=1) if c]
+            row += tests(pool.map(attempt, [(urs.one_file, (b, None, f)) for f in real if "real" in parts], chunksize=1), len(real))
+            codes = [c for c in threads.map(barbarik, [(b, "brummayer", s) for s in range(1, 31) if "barbarik" in parts], chunksize=1) if c]
             row.append(", ".join(f"{codes.count(c)} {c}" for c in ("accept", "reject", "timeout", "error") if c in codes))
-            counts = [c for _, _, c in threads.map(sha_switch.one, [(sha, r, 8, s) for r in (16, 18) for s in range(1, 6)],
+            counts = [c for _, _, c in threads.map(sha_switch.one, [(sha, r, 8, s) for r in (16, 18) for s in range(1, 11) if "sha" in parts],
                                                    chunksize=1) if c]
-            num = sum(c[3] for c in counts)
-            row.append(f"{sum(c[0] for c in counts) / num:.2f} ({sum(c[1] for c in counts) / num:.2f}), {num} samples" if num
-                       else "timeout")
-            times = threads.map(speed, [(b, f) for f in real], chunksize=1)
+            row.append(rejected([{"SHA-1": binomtest(easy, num, want / num).pvalue} for easy, want, _, num in counts], "SHA-1"))
+            print(f"{name}: SHA-1 CNFs tested {len(counts)}, samples for each {sorted(c[3] for c in counts)}", file=sys.stderr)
+            times = threads.map(speed, [(b, f) for f in real if "speed" in parts], chunksize=1)
             done = [t for t in times if t is not None]
-            median = statistics.median(t if t is not None else a.tout for t in times)
-            row.append(f"{'>' if median >= a.tout else ''}{median:.2f} s, {len(done)}/{len(times)} finished")
+            median = statistics.median(t if t is not None else a.tout for t in times) if times else 0
+            row.append("-" if not times else f"{'>' if median >= a.tout else ''}{median:.2f} s, {len(done)}/{len(times)} finished")
         print("| " + " | ".join(row) + " |", flush=True)
 
 
