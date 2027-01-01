@@ -292,6 +292,13 @@ DLL_PUBLIC void SATSolver::set_allow_otf_gauss()
     #endif
 }
 
+DLL_PUBLIC void SATSolver::set_resample(uint32_t k)
+{
+    for (Solver* s : data->solvers) {
+        s->conf.resample = k;
+    }
+}
+
 DLL_PUBLIC void SATSolver::set_sampling_vars(vector<uint32_t>* sampl_vars)
 {
     for (size_t i = 0; i < data->solvers.size(); ++i) {

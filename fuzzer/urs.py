@@ -37,7 +37,8 @@ def sample(a, rng, tmp, nvars, clauses, solutions, num):
             rng.shuffle(new)
             lines += new
         else:
-            r = subprocess.run([a.bin, "--seed", seed, "--samples", batch, "--samplefile", out, cnf],
+            resample = ["--resample", a.sampler.split(":")[1]] if ":" in a.sampler else []
+            r = subprocess.run([a.bin, *resample, "--seed", seed, "--samples", batch, "--samplefile", out, cnf],
                                stdout=subprocess.DEVNULL)
             if r.returncode != 10:
                 raise RuntimeError(f"cmsgen exit code {r.returncode}")
@@ -70,7 +71,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--bin", default=os.path.join(fuzz.HERE, "../build/cmsgen"))
     p.add_argument("--samplers", default="cmsgen,spur,ideal",
-                   help="'ideal' picks from the list of all solutions: if it is rejected, the tests are wrong")
+                   help="'cmsgen:16' is with --resample 16. 'ideal' picks from the list of all solutions: "
+                   "if it is rejected, the tests are wrong")
     p.add_argument("--cnfs", type=int, default=200, help="seeds for each dataset")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--batch", type=int, default=1000, help="samples per call of the sampler")
@@ -93,15 +95,15 @@ def main():
     bad = False
     with Pool(a.jobs) as pool:
         for dataset in [*fuzz.GENERATORS, *(g + "+planted" for g in fuzz.GENERATORS)]:
-            print(f"\n{dataset}\n  {'':<8}" + "".join(f"{t:^21}" for t in TESTS) + "  distance  ideal  before")
-            print(f"  {'sampler':<8}" + f"{'#F':>5}{'p-value':>10}{'rej':>6}" * len(TESTS))
+            print(f"\n{dataset}\n  {'':<10}" + "".join(f"{t:^21}" for t in TESTS) + "  distance  ideal  before")
+            print(f"  {'sampler':<10}" + f"{'#F':>5}{'p-value':>10}{'rej':>6}" * len(TESTS))
             for sampler in a.samplers.split(","):
                 a.sampler = sampler
                 seeds = range(a.seed, a.seed + a.cnfs)
                 rs = [r for r in pool.map(one, [(a, dataset, s) for s in seeds], chunksize=1) if r]
                 res = {"date": datetime.date.today().isoformat(), "version": sha, "dataset": dataset, "sampler": sampler,
                        "cnfs": len(rs), "seed": a.seed}
-                row = f"  {sampler:<8}"
+                row = f"  {sampler:<10}"
                 for t in TESTS:
                     hmp, ps = combine(rs, t)
                     rejected = sum(q <= a.alpha for q in ps)

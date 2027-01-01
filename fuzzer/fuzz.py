@@ -220,6 +220,8 @@ def fuzz_one(a, seed, st, files):
     files += [cnf, out]
     write_cnf(cnf, nvars, clauses, xors, weights)
     cmd = [a.bin, "--seed", str(seed), "--samples", str(num), "--samplefile", out, cnf]
+    if a.resample > 1:
+        cmd[1:1] = ["--resample", str(a.resample)]
 
     def fail(what, cmd=cmd):
         raise Failure(f"seed {seed} ({name}): {what}\n  {' '.join(cmd)}")
@@ -304,6 +306,7 @@ def main():
     p.add_argument("--bin", default=os.path.join(HERE, "../build/cmsgen"))
     p.add_argument("--only", type=int, help="number of CNFs, default: run until Ctrl-C")
     p.add_argument("--seed", type=int, help="first seed, default: random")
+    p.add_argument("--resample", type=int, default=1, help="the --resample of CMSGen")
     p.add_argument("--jobs", type=int, default=os.cpu_count())
     p.add_argument("--tout", type=float, default=4, help="skip a CNF if it takes longer than this many seconds")
     p.add_argument("--barbperc", type=float, default=5, help="run ScalBarbarik on this percentage of the plain CNFs")

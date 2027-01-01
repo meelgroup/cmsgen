@@ -206,6 +206,14 @@ void Main::add_supported_options() {
         .action([&](const auto& a) {conf.fixed_restart_num_confl = std::atoi(a.c_str());})
         .default_value(conf.fixed_restart_num_confl)
         .help("In case fixed restart strategy is used, how many conflicts should elapse between restarts");
+    program.add_argument("--resample")
+        .action([&](const auto& a) {
+            const int k = std::atoi(a.c_str());
+            if (k < 1) throw std::runtime_error("ERROR: --resample must be at least 1");
+            conf.resample = k;
+        })
+        .default_value(conf.resample)
+        .help("Pick each sample from this many candidates: closer to uniform, but this many times slower");
     program.add_argument("--samplefile")
         .action([&](const auto& a) {resultFilename = a;})
         .help("Write sample(s) to this file");

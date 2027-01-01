@@ -787,7 +787,51 @@ lbool Solver::simplify_problem_outside()
     return status;
 }
 
+double Solver::log_model_weight() const
+{
+    double ret = 0;
+    for (uint32_t i = 0; i < model.size(); i++) {
+        if (model[i] != l_Undef) {
+            ret += log_lit_weight(Lit(map_outer_to_inter(map_to_with_bva(i)), model[i] == l_False));
+        }
+    }
+    return ret;
+}
+
+// A solution is found with the probability of its decisions, which favours those that need few.
+// Picking from some candidates by (wanted probability)/(probability of the decisions) counters that.
 lbool Solver::solve_with_assumptions(
+    const vector<Lit>* _assumptions,
+    const bool only_sampling_solution
+) {
+    const auto max_confl = conf.max_confl;
+    const auto max_time = conf.maxTime;
+    const lbool ret = solve_once(_assumptions, only_sampling_solution);
+    if (ret != l_True || conf.resample <= 1) {
+        return ret;
+    }
+
+    std::uniform_real_distribution<double> unif_dbl(0.0, 1.0);
+    vector<lbool> best = model;
+    double log_sum = log_model_weight() - log_decision_prob;
+    for (uint32_t i = 1; i < conf.resample; i++) {
+        conf.max_confl = max_confl;
+        conf.maxTime = max_time;
+        if (solve_once(_assumptions, only_sampling_solution) != l_True) {
+            break;
+        }
+        const double log_w = log_model_weight() - log_decision_prob;
+        const double top = std::max(log_sum, log_w);
+        log_sum = top + std::log(std::exp(log_sum-top) + std::exp(log_w-top));
+        if (unif_dbl(mtrand) < std::exp(log_w-log_sum)) {
+            best = model;
+        }
+    }
+    model = best;
+    return l_True;
+}
+
+lbool Solver::solve_once(
     const vector<Lit>* _assumptions,
     const bool only_sampling_solution
 ) {

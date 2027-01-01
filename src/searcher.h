@@ -164,6 +164,8 @@ class Searcher : public PropEngine
         );
 
     protected:
+        double log_lit_weight(const Lit lit) const;
+        double log_decision_prob = 0; //of the decisions that led to the last model
         void new_var(const bool bva, const uint32_t orig_outer) override;
         void new_vars(const size_t n) override;
         void save_on_var_memory();
@@ -426,6 +428,12 @@ inline void Searcher::decayClauseAct()
         return;
 
     cla_inc *= (1 / conf.clause_decay);
+}
+
+inline double Searcher::log_lit_weight(const Lit lit) const
+{
+    const double w = varData[lit.var()].weight;
+    return std::log(std::max(lit.sign() ? 1.0-w : w, 1e-300));
 }
 
 inline bool Searcher::pick_polarity(const uint32_t var)

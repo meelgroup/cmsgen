@@ -79,6 +79,11 @@ without a weight has weight 0.5. If the formula ties variables together (e.g. it
 forces two of them to be equal), the samples can be noticeably off from the
 weighted distribution.
 
+CMSGen favours solutions that it can reach with few decisions. To get closer to
+the uniform (or weighted) distribution, use `--resample K`: each sample is then
+picked from `K` candidates in a way that counters this, at `K` times the cost.
+`fuzzer/urs.py` measures how far the samples are from uniform.
+
 ## Python usage
 
 Install via pip:

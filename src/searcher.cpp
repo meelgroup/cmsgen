@@ -1496,6 +1496,10 @@ void Searcher::finish_up_solve(const lbool status)
         check_order_heap_sanity();
         #endif
         model = assigns;
+        log_decision_prob = 0;
+        for (size_t i = assumptions.size(); i < trail_lim.size(); i++) {
+            log_decision_prob += log_lit_weight(trail[trail_lim[i]]);
+        }
 
         cancelUntil(0);
         } else if (status == l_False) {

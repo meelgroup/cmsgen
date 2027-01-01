@@ -243,6 +243,8 @@ class Solver : public Searcher
         void check_config_parameters() const;
         void check_xor_cut_config_sanity() const;
         void handle_found_solution(const lbool status, const bool only_indep_solution);
+        lbool solve_once(const vector<Lit>* _assumptions, const bool only_sampling_solution);
+        double log_model_weight() const;
         void add_every_combination_xor(const vector<Lit>& lits, bool attach, bool addDrat);
         void add_xor_clause_inter_cleaned_cut(const vector<Lit>& lits, bool attach, bool addDrat);
         unsigned num_bits_set(const size_t x, const unsigned max_size) const;

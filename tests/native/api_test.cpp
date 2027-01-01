@@ -136,6 +136,21 @@ static void seed_decides_the_samples()
     CHECK(run(1) != run(2));
 }
 
+static void resample_makes_or_uniform()
+{
+    SATSolver s;
+    s.new_vars(3);
+    s.add_clause({Lit(0, false), Lit(1, false)});
+    s.set_resample(32);
+    CHECK(near(share(s, 0), 2.0/3));
+    const vector<Lit> one = {Lit(0, true)};
+    CHECK(s.solve(&one) == l_True);
+    CHECK(s.get_model()[0] == l_False && s.get_model()[1] == l_True);
+    s.add_clause({Lit(0, true)});
+    s.add_clause({Lit(1, true)});
+    CHECK(s.solve() == l_False);
+}
+
 int main()
 {
     free_variables_follow_their_weight();
@@ -146,5 +161,6 @@ int main()
     assumptions();
     unsatisfiable();
     seed_decides_the_samples();
+    resample_makes_or_uniform();
     return 0;
 }
