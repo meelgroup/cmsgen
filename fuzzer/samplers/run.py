@@ -56,7 +56,11 @@ def smarch(a, nvars, tmp, rng):
     sys.modules["anytree.importer"] = types.SimpleNamespace(JsonImporter=None)
     import smarch
     smarch.MARCH = os.path.join(path, "march_cu")
-    smarch.get_mc = lambda cnf: int(run([os.path.join(path, "sharpsat-smarch", "sharpSAT"), "-q", cnf])[1])
+
+    def count(cnf):
+        log = run([os.path.join(path, "sharpsat-smarch", "sharpSAT"), "-q", cnf])[1]
+        return 0 if "FOUND UNSAT" in log else int(log)
+    smarch.get_mc = count
     smarch.getoutput = lambda cmd: run(cmd.split())[1]
     # it never picks the last solution
     smarch.random = types.SimpleNamespace(randrange=lambda low, high, step: rng.randint(low, high))
