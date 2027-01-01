@@ -1499,7 +1499,8 @@ lbool Solver::execute_inprocess_strategy(
                 subsumeImplicit->subsume_implicit();
             }
         } else if (token == "intree-probe") {
-            if (conf.doIntreeProbe) {
+            //intree needs equivalent literals to be already replaced
+            if (conf.doIntreeProbe && conf.doFindAndReplaceEqLits) {
                 intree->intree_probe();
             }
         } else if (token == "probe") {

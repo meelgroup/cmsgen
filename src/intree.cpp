@@ -128,6 +128,7 @@ void InTree::fill_roots()
 bool InTree::intree_probe()
 {
     assert(solver->okay());
+    assert(solver->conf.doFindAndReplaceEqLits);
     queue.clear();
     reset_reason_stack.clear();
     solver->use_depth_trick = false;
