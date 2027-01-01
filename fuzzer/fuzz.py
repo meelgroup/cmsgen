@@ -257,8 +257,9 @@ def fuzz_one(a, seed, st, files):
                 rng.shuffle(samples)
                 st["p_values"] = {t: None if p is None else float(p)
                                   for t, p in uniformity.p_values(solutions, samples).items()}
-            if not weights and tv > a.maxtv + 3 * ideal:
-                fail(f"distance from uniform is {tv:.3f} over {len(solutions)} solutions")
+            st["bias_weighted" if weights else "bias_uniform"] = bias = tv - ideal
+            if bias > (a.maxbiasw if weights else a.maxbias):
+                fail(f"biased: distance is {tv:.3f}, an ideal sampler has {ideal:.3f}, over {len(solutions)} solutions")
     if not xors and not weights and (solutions is None or len(solutions) > 10) and rng.random() < a.barbperc / 100:
         run_barbarik(a, rng, cnf, st, fail)
 
@@ -288,7 +289,7 @@ def print_stats(stats, elapsed):
     for key in ("result", "generator", "size", "planted", "xors", "weights", "enumerated", "barbarik"):
         vals = collections.Counter(str(s[key]) for s in stats if key in s)
         print(f"  {key:<12} " + "  ".join(f"{v}: {c} ({100 * c / n:.1f}%)" for v, c in vals.most_common()))
-    for key in ("vars", "clauses", "samples", "solutions", "cmsgen_time", "tv_uniform", "tv_weighted", "tv_ideal"):
+    for key in ("vars", "clauses", "samples", "solutions", "cmsgen_time", "tv_uniform", "tv_weighted", "tv_ideal", "bias_uniform", "bias_weighted"):
         xs = [s[key] for s in stats if key in s]
         if xs:
             print(f"  {key:<12} {quantiles(xs)}  ({len(xs)} CNFs)")
@@ -310,8 +311,11 @@ def main():
     p.add_argument("--jobs", type=int, default=os.cpu_count())
     p.add_argument("--tout", type=float, default=4, help="skip a CNF if it takes longer than this many seconds")
     p.add_argument("--barbperc", type=float, default=5, help="run ScalBarbarik on this percentage of the plain CNFs")
-    p.add_argument("--maxtv", type=float, default=0.5, help="largest distance from uniform (0..1) allowed for a CNF")
-    p.add_argument("--maxmedian", type=float, default=0.2, help="largest median distance from uniform, over 100+ CNFs")
+    p.add_argument("--maxbias", type=float, default=0.06,
+                   help="fail if the distance from uniform (0..1) is larger than an ideal sampler's by this much on a CNF")
+    p.add_argument("--maxbiasw", type=float, default=0.35, help="the same for CNFs with weights")
+    p.add_argument("--maxmedian", type=float, default=0.01, help="the same for the median over the CNFs, if 40 or more")
+    p.add_argument("--maxmedianw", type=float, default=0.03, help="the same for CNFs with weights, if 40 or more")
     p.add_argument("--stats", help="append the stats of each CNF to this file, as JSON lines")
     p.add_argument("--every", type=float, default=30, help="print the stats every this many seconds")
     p.add_argument("--out", default=os.path.join(HERE, "out"))
@@ -350,10 +354,11 @@ def main():
     print_stats(stats, time.monotonic() - start)
 
     failed = any("failure" in s for s in stats)
-    tv = [s["tv_uniform"] for s in stats if "tv_uniform" in s]
-    if len(tv) >= 100 and statistics.median(tv) > a.maxmedian:
-        print(f"FAILED the median distance from uniform is {statistics.median(tv):.3f}, limit {a.maxmedian}")
-        failed = True
+    for key, limit in (("bias_uniform", a.maxmedian), ("bias_weighted", a.maxmedianw)):
+        bias = [s[key] for s in stats if key in s]
+        if len(bias) >= 40 and statistics.median(bias) > limit:
+            print(f"FAILED the median {key} is {statistics.median(bias):.3f}, limit {limit}")
+            failed = True
     sys.exit(failed)
 
 
