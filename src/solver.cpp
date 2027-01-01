@@ -804,28 +804,37 @@ lbool Solver::solve_with_assumptions(
     const vector<Lit>* _assumptions,
     const bool only_sampling_solution
 ) {
-    const auto max_confl = conf.max_confl;
-    const auto max_time = conf.maxTime;
-    const lbool ret = solve_once(_assumptions, only_sampling_solution);
-    if (ret != l_True || conf.resample <= 1) {
-        return ret;
+    if (conf.resample <= 1) {
+        return solve_once(_assumptions, only_sampling_solution);
     }
 
+    const auto max_confl = conf.max_confl;
+    const auto max_time = conf.maxTime;
     std::uniform_real_distribution<double> unif_dbl(0.0, 1.0);
-    vector<lbool> best = model;
-    double log_sum = log_model_weight() - log_decision_prob;
-    for (uint32_t i = 1; i < conf.resample; i++) {
+    vector<lbool> best;
+    vector<std::pair<double, vector<Lit>>> candidates;
+    double log_sum = 0;
+    must_sort_guided_order = true;
+    for (uint32_t i = 0; i < conf.resample; i++) {
         conf.max_confl = max_confl;
         conf.maxTime = max_time;
-        if (solve_once(_assumptions, only_sampling_solution) != l_True) {
+        const lbool ret = solve_once(_assumptions, only_sampling_solution);
+        if (ret != l_True) {
+            if (i == 0) {
+                return ret;
+            }
             break;
         }
         const double log_w = log_model_weight() - log_decision_prob;
-        const double top = std::max(log_sum, log_w);
-        log_sum = top + std::log(std::exp(log_sum-top) + std::exp(log_w-top));
-        if (unif_dbl(mtrand) < std::exp(log_w-log_sum)) {
+        const double top = i == 0 ? log_w : std::max(log_sum, log_w);
+        log_sum = i == 0 ? log_w : top + std::log(std::exp(log_sum-top) + std::exp(log_w-top));
+        if (i == 0 || unif_dbl(mtrand) < std::exp(log_w-log_sum)) {
             best = model;
         }
+        candidates.emplace_back(log_w, model_decisions);
+    }
+    for (const auto& c: candidates) {
+        learn_from_decisions(c.second, std::exp(c.first-log_sum));
     }
     model = best;
     return l_True;

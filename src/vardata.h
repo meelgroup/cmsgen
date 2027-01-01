@@ -37,6 +37,16 @@ struct VarData
     double weight = 0.5;
     uint32_t cancelled = 0;
 
+    //How many variables were propagated by deciding it, for each polarity
+    double sum_props[2] = {0, 0};
+    uint32_t num_decided[2] = {0, 0};
+
+    //How often it was decided, and decided to TRUE, in unbiased samples
+    float fair_decided = 0;
+    float fair_true = 0;
+
+    double decision_prob = 1; //of the polarity it was last decided to
+
     //Reason this got propagated. NULL means decision/toplevel
     PropBy reason = PropBy();
 

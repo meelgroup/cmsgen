@@ -765,6 +765,7 @@ lbool Searcher::search()
             ) {
                 var_decay_vsids += 0.01;
             }
+            props_to_count = false;
             print_restart_stat();
             hist.trailDepthHistLonger.push(trail.size());
             if (!handle_conflict<false>(confl)) {
@@ -843,6 +844,8 @@ lbool Searcher::new_decision()
     }
 
     if (next == lit_Undef) {
+        count_props_of_last_decision();
+        props_to_count = true;
         // New variable decision:
         next = pickBranchLit();
 
@@ -1497,8 +1500,11 @@ void Searcher::finish_up_solve(const lbool status)
         #endif
         model = assigns;
         log_decision_prob = 0;
+        model_decisions.clear();
         for (size_t i = assumptions.size(); i < trail_lim.size(); i++) {
-            log_decision_prob += log_lit_weight(trail[trail_lim[i]]);
+            const Lit l = trail[trail_lim[i]];
+            log_decision_prob += std::log(std::max(varData[l.var()].decision_prob, 1e-300));
+            model_decisions.push_back(map_inter_to_outer(l));
         }
 
         cancelUntil(0);
@@ -1538,19 +1544,76 @@ void Searcher::print_iteration_solving_stats()
     }
 }
 
+void Searcher::count_props_of_last_decision()
+{
+    if (!props_to_count || decisionLevel() <= assumptions.size()) {
+        return;
+    }
+    const Lit l = trail[trail_lim.back()];
+    varData[l.var()].sum_props[l.sign()] += trail.size() - trail_lim.back() - 1;
+    varData[l.var()].num_decided[l.sign()]++;
+}
+
+void Searcher::learn_from_decisions(const vector<Lit>& decisions, const double prob)
+{
+    for (const Lit outer: decisions) {
+        const Lit l = map_outer_to_inter(outer);
+        varData[l.var()].fair_decided += prob;
+        if (!l.sign()) {
+            varData[l.var()].fair_true += prob;
+        }
+    }
+}
+
+// The number of decisions varies the least, hence candidates are the closest to uniform, if we first decide
+// variables that propagate a lot, and about the same, with both polarities. E.g. the inputs of a circuit.
+// Any order is correct, as long as it does not depend on the polarities that will be picked.
+void Searcher::sort_guided_order()
+{
+    vector<std::pair<double, uint32_t>> order(nVars());
+    std::uniform_real_distribution<double> tie_break(0.0, 1e-3);
+    for (uint32_t v = 0; v < nVars(); v++) {
+        const VarData& vd = varData[v];
+        const double pos = vd.sum_props[0]/std::max(vd.num_decided[0], 1U);
+        const double neg = vd.sum_props[1]/std::max(vd.num_decided[1], 1U);
+        order[v] = {std::abs(pos-neg) - std::min(pos, neg) + tie_break(mtrand), v};
+    }
+    std::sort(order.begin(), order.end());
+    guided_order.clear();
+    for (const auto& o: order) {
+        guided_order.push_back(o.second);
+    }
+    must_sort_guided_order = false;
+    guided_at = 0;
+}
+
+uint32_t Searcher::pick_guided_var()
+{
+    if (must_sort_guided_order || guided_order.size() != nVars()) {
+        sort_guided_order();
+    }
+    if (decisionLevel() <= guided_level) {
+        guided_at = 0; //we have backtracked
+    }
+    guided_level = decisionLevel();
+    while (guided_at < guided_order.size() && value(guided_order[guided_at]) != l_Undef) {
+        guided_at++;
+    }
+    return guided_at < guided_order.size() ? guided_order[guided_at] : var_Undef;
+}
+
 Lit Searcher::pickBranchLit()
 {
     #ifdef VERBOSE_DEBUG
     cout << "picking decision variable, dec. level: " << decisionLevel()
     #endif
-    uint32_t v = var_Undef;
-    while(true) {
-        v = order_heap_rand.get_random_element(mtrand);
-        while (v != var_Undef && value(v) != l_Undef) {
+    uint32_t v;
+    if (conf.resample > 1) {
+        v = pick_guided_var();
+    } else {
+        do {
             v = order_heap_rand.get_random_element(mtrand);
-        }
-        if (v == var_Undef) break;
-        break;
+        } while (v != var_Undef && value(v) != l_Undef);
     }
 
     Lit next;

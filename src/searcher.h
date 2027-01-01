@@ -166,6 +166,9 @@ class Searcher : public PropEngine
     protected:
         double log_lit_weight(const Lit lit) const;
         double log_decision_prob = 0; //of the decisions that led to the last model
+        vector<Lit> model_decisions; //outer numbering
+        bool must_sort_guided_order = true;
+        void learn_from_decisions(const vector<Lit>& decisions, double prob);
         void new_var(const bool bva, const uint32_t orig_outer) override;
         void new_vars(const size_t n) override;
         void save_on_var_memory();
@@ -360,6 +363,13 @@ class Searcher : public PropEngine
 
         //Picking polarity when doing decision
         bool     pick_polarity(const uint32_t var);
+        uint32_t pick_guided_var();
+        void sort_guided_order();
+        void count_props_of_last_decision();
+        vector<uint32_t> guided_order;
+        size_t guided_at = 0;
+        uint32_t guided_level = 0;
+        bool props_to_count = false;
 
         //Last time we clean()-ed the clauses, the number of zero-depth assigns was this many
         size_t   lastCleanZeroDepthAssigns;
@@ -442,7 +452,15 @@ inline bool Searcher::pick_polarity(const uint32_t var)
         case PolarityMode::polarmode_weighted: {
             std::uniform_real_distribution<double> unif_dbl(0.0, 1.0);
             double rnd = unif_dbl(mtrand);
-            return rnd < varData[var].weight;
+            VarData& vd = varData[var];
+            double prob = vd.weight;
+            if (conf.resample > 1 && prob > 0 && prob < 1) {
+                const double learnt = (vd.fair_true + 4*prob)/(vd.fair_decided + 4);
+                prob = 0.95*learnt + 0.05*prob;
+            }
+            const bool ret = rnd < prob;
+            vd.decision_prob = ret ? prob : 1-prob;
+            return ret;
         }
 
         default:
