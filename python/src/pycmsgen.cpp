@@ -408,9 +408,10 @@ static PyObject* add_clauses(Solver *self, PyObject *args, PyObject *kwds)
 
     PyObject *clause;
     while ((clause = PyIter_Next(iterator)) != NULL) {
-        _add_clause(self, clause);
+        const int ok = _add_clause(self, clause);
         /* release reference when done */
         Py_DECREF(clause);
+        if (!ok) break;
     }
 
     /* release reference when done */
@@ -694,14 +695,20 @@ PyDoc_STRVAR(is_satisfiable_doc,
 "is_satisfiable()\n\
 Return satisfiability of the system.\n\
 \n\
-:return: True or False\n\
+:return: True or False, or None if a limit was reached\n\
 :rtype: <boolean>"
 );
 
 static PyObject* is_satisfiable(Solver *self)
 {
+    // solve() clears the limits
+    self->cmsat->set_max_time(self->time_limit);
+    self->cmsat->set_max_confl(self->confl_limit);
+
     lbool res;
+    Py_BEGIN_ALLOW_THREADS      /* release GIL */
     res = self->cmsat->solve();
+    Py_END_ALLOW_THREADS
 
     if (res == l_True) {
         Py_INCREF(Py_True);
@@ -710,6 +717,7 @@ static PyObject* is_satisfiable(Solver *self)
         Py_INCREF(Py_False);
         return Py_False;
     } else if (res == l_Undef) {
+        Py_INCREF(Py_None);
         return Py_None;
     } else {
         // res can only be l_False, l_True, l_Undef
@@ -735,6 +743,10 @@ static PyObject* get_model(Solver *self) {
 
     // Create tuple with the size of number of variables in model
     unsigned max_idx = cmsat->nVars();
+    if (cmsat->get_model().size() < max_idx) {
+        PyErr_SetString(PyExc_SystemError, "there is no model, call solve() first");
+        return NULL;
+    }
     PyObject *list = PyList_New((Py_ssize_t)max_idx);
     if (list == NULL) {
         PyErr_SetString(PyExc_SystemError, "failed to create a list");
