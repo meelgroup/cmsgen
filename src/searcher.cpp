@@ -25,9 +25,7 @@ THE SOFTWARE.
 #include "time_mem.h"
 #include "solver.h"
 #include <iomanip>
-#include "varreplacer.h"
 #include "clausecleaner.h"
-#include "propbyforgraph.h"
 #include <algorithm>
 #include <sstream>
 #include <cstddef>
@@ -61,7 +59,7 @@ using std::endl;
 @brief Sets a sane default config and allocates handler classes
 */
 Searcher::Searcher(const SolverConf *_conf, Solver* _solver, std::atomic<bool>* _must_interrupt_inter) :
-        HyperEngine(
+        PropEngine(
             _conf
             , _solver
             , _must_interrupt_inter
@@ -792,13 +790,6 @@ Clause* Searcher::analyze_conflict(
         glue = calc_glue(learnt_clause);
     }
     print_fully_minimized_learnt_clause();
-
-    if (learnt_clause.size() > conf.max_size_more_minim
-        && glue <= (conf.glue_put_lev0_if_below_or_eq+2)
-        && conf.doMinimRedMoreMore
-    ) {
-        minimise_redundant_more_more(learnt_clause);
-    }
 
     out_btlevel = find_backtrack_level_of_learnt();
     if (!update_bogoprops) {
@@ -2071,143 +2062,6 @@ Lit Searcher::pickBranchLit()
     return next;
 }
 
-void Searcher::cache_based_morem_minim(vector<Lit>& cl)
-{
-    int64_t limit = more_red_minim_limit_cache_actual;
-    const size_t first_n_lits_of_cl =
-        std::min<size_t>(conf.max_num_lits_more_more_red_min, cl.size());
-    for (size_t at_lit = 0; at_lit < first_n_lits_of_cl; at_lit++) {
-        Lit lit = cl[at_lit];
-
-        //Timeout
-        if (limit < 0)
-            break;
-
-        //Already removed this literal
-        if (seen[lit.toInt()] == 0)
-            continue;
-
-        assert(solver->implCache.size() > lit.toInt());
-        const TransCache& cache1 = solver->implCache[lit];
-        limit -= (int64_t)cache1.lits.size()/2;
-        for (const LitExtra litExtra: cache1.lits) {
-            assert(seen.size() > litExtra.getLit().toInt());
-            if (seen[(~(litExtra.getLit())).toInt()]) {
-                stats.cacheShrinkedClause++;
-                seen[(~(litExtra.getLit())).toInt()] = 0;
-            }
-        }
-    }
-}
-
-void Searcher::binary_based_morem_minim(vector<Lit>& cl)
-{
-    int64_t limit  = more_red_minim_limit_binary_actual;
-    const size_t first_n_lits_of_cl =
-        std::min<size_t>(conf.max_num_lits_more_more_red_min, cl.size());
-    for (size_t at_lit = 0; at_lit < first_n_lits_of_cl; at_lit++) {
-        Lit lit = cl[at_lit];
-        //Already removed this literal
-        if (seen[lit.toInt()] == 0)
-            continue;
-
-        //Watchlist-based minimisation
-        watch_subarray_const ws = watches[lit];
-        for (const Watched* i = ws.begin() , *end = ws.end()
-            ; i != end && limit > 0
-            ; i++
-        ) {
-            limit--;
-            if (i->isBin()) {
-                if (seen[(~i->lit2()).toInt()]) {
-                    stats.binTriShrinkedClause++;
-                    seen[(~i->lit2()).toInt()] = 0;
-                }
-                continue;
-            }
-            break;
-        }
-    }
-}
-
-void Searcher::minimise_redundant_more_more(vector<Lit>& cl)
-{
-    /*if (conf.doStamp&& conf.more_more_with_stamp) {
-        stamp_based_morem_minim(learnt_clause);
-    }*/
-
-    stats.furtherShrinkAttempt++;
-    for (const Lit lit: cl) {
-        seen[lit.toInt()] = 1;
-    }
-
-    if (conf.doCache && conf.more_more_with_cache) {
-        cache_based_morem_minim(cl);
-    }
-
-    binary_based_morem_minim(cl);
-
-    //Finally, remove the literals that have seen[literal] = 0
-    //Here, we can count do stats, etc.
-    bool changedClause  = false;
-    vector<Lit>::iterator i = cl.begin();
-    vector<Lit>::iterator j= i;
-
-    //never remove the 0th literal -- TODO this is a bad thing
-    //we should be able to remove this, but I can't figure out how to
-    //reorder the clause then
-    seen[cl[0].toInt()] = 1;
-    for (vector<Lit>::iterator end = cl.end(); i != end; i++) {
-        if (seen[i->toInt()]) {
-            *j++ = *i;
-        } else {
-            changedClause = true;
-        }
-        seen[i->toInt()] = 0;
-    }
-    stats.furtherShrinkedSuccess += changedClause;
-    cl.resize(cl.size() - (i-j));
-}
-
-void Searcher::stamp_based_morem_minim(vector<Lit>& cl)
-{
-    //Stamp-based minimization
-    stats.stampShrinkAttempt++;
-    const size_t origSize = cl.size();
-
-    Lit firstLit = cl[0];
-    std::pair<size_t, size_t> tmp;
-    tmp = stamp.stampBasedLitRem(cl, STAMP_RED);
-    if (tmp.first || tmp.second) {
-        //cout << "Rem RED: " << tmp.first + tmp.second << endl;
-    }
-    tmp = stamp.stampBasedLitRem(cl, STAMP_IRRED);
-    if (tmp.first || tmp.second) {
-        //cout << "Rem IRRED: " << tmp.first + tmp.second << endl;
-    }
-
-    //Handle removal or moving of the first literal
-    size_t at = std::numeric_limits<size_t>::max();
-    for(size_t i = 0; i < cl.size(); i++) {
-        if (cl[i] == firstLit) {
-            at = i;
-            break;
-        }
-    }
-    if (at != std::numeric_limits<size_t>::max()) {
-        //Make original first lit first in the final clause, too
-        std::swap(cl[0], cl[at]);
-    } else {
-        //Re-add first lit
-        cl.push_back(lit_Undef);
-        std::swap(cl[0], cl[cl.size()-1]);
-        cl[0] = firstLit;
-    }
-
-    stats.stampShrinkCl += ((origSize - cl.size()) > 0);
-    stats.stampShrinkLit += origSize - cl.size();
-}
-
 bool Searcher::VarFilter::operator()(uint32_t var) const
 {
     return (cc->value(var) == l_Undef && solver->varData[var].removed == Removed::none);
@@ -2216,46 +2070,6 @@ bool Searcher::VarFilter::operator()(uint32_t var) const
 uint64_t Searcher::sumRestarts() const
 {
     return stats.numRestarts + solver->get_stats().numRestarts;
-}
-
-size_t Searcher::hyper_bin_res_all(const bool check_for_set_values)
-{
-    size_t added = 0;
-
-    for(std::set<BinaryClause>::const_iterator
-        it = solver->needToAddBinClause.begin()
-        , end = solver->needToAddBinClause.end()
-        ; it != end
-        ; ++it
-    ) {
-        lbool val1 = value(it->getLit1());
-        lbool val2 = value(it->getLit2());
-
-        if (conf.verbosity >= 6) {
-            cout
-            << "c Attached hyper-bin: "
-            << it->getLit1() << "(val: " << val1 << " )"
-            << ", " << it->getLit2() << "(val: " << val2 << " )"
-            << endl;
-        }
-
-        //If binary is satisfied, skip
-        if (check_for_set_values
-            && (val1 == l_True || val2 == l_True)
-        ) {
-            continue;
-        }
-
-        if (check_for_set_values) {
-            assert(val1 == l_Undef && val2 == l_Undef);
-        }
-
-        solver->attach_bin_clause(it->getLit1(), it->getLit2(), true, false);
-        added++;
-    }
-    solver->needToAddBinClause.clear();
-
-    return added;
 }
 
 #ifdef USE_GAUSS
@@ -2440,62 +2254,6 @@ Searcher::gauss_ret Searcher::gauss_jordan_elim()
 }
 #endif //USE_GAUSS
 
-std::pair<size_t, size_t> Searcher::remove_useless_bins(bool except_marked)
-{
-    size_t removedIrred = 0;
-    size_t removedRed = 0;
-
-    if (conf.doTransRed) {
-        for(std::set<BinaryClause>::iterator
-            it = uselessBin.begin()
-            , end = uselessBin.end()
-            ; it != end
-            ; ++it
-        ) {
-            propStats.otfHyperTime += 2;
-            if (solver->conf.verbosity >= 10) {
-                cout << "Removing binary clause: " << *it << endl;
-            }
-            propStats.otfHyperTime += solver->watches[it->getLit1()].size()/2;
-            propStats.otfHyperTime += solver->watches[it->getLit2()].size()/2;
-            bool removed;
-            if (except_marked) {
-                bool rem1 = removeWBin_except_marked(solver->watches, it->getLit1(), it->getLit2(), it->isRed());
-                bool rem2 = removeWBin_except_marked(solver->watches, it->getLit2(), it->getLit1(), it->isRed());
-                assert(rem1 == rem2);
-                removed = rem1;
-            } else {
-                removeWBin(solver->watches, it->getLit1(), it->getLit2(), it->isRed());
-                removeWBin(solver->watches, it->getLit2(), it->getLit1(), it->isRed());
-                removed = true;
-            }
-
-            if (!removed) {
-                continue;
-            }
-
-            //Update stats
-            if (it->isRed()) {
-                solver->binTri.redBins--;
-                removedRed++;
-            } else {
-                solver->binTri.irredBins--;
-                removedIrred++;
-            }
-            *drat << del << it->getLit1() << it->getLit2() << fin;
-
-            #ifdef VERBOSE_DEBUG_FULLPROP
-            cout << "Removed bin: "
-            << it->getLit1() << " , " << it->getLit2()
-            << " , red: " << it->isRed() << endl;
-            #endif
-        }
-    }
-    uselessBin.clear();
-
-    return std::make_pair(removedIrred, removedRed);
-}
-
 template<bool update_bogoprops>
 PropBy Searcher::propagate() {
     const size_t origTrailSize = trail.size();
@@ -2532,7 +2290,7 @@ template PropBy Searcher::propagate<false>();
 
 size_t Searcher::mem_used() const
 {
-    size_t mem = HyperEngine::mem_used();
+    size_t mem = PropEngine::mem_used();
     mem += otf_subsuming_short_cls.capacity()*sizeof(OTFClause);
     mem += otf_subsuming_long_cls.capacity()*sizeof(ClOffset);
     mem += var_act_vsids.capacity()*sizeof(uint32_t);
@@ -2721,7 +2479,6 @@ inline bool Searcher::check_order_heap_sanity() const
     if (conf.sampling_vars) {
         for(uint32_t outside_var: *conf.sampling_vars) {
             uint32_t outer_var = map_to_with_bva(outside_var);
-            outer_var = solver->varReplacer->get_var_replaced_with_outer(outer_var);
             uint32_t int_var = map_outer_to_inter(outer_var);
             assert(varData[int_var].removed == Removed::none);
 

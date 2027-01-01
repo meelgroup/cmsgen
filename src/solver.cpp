@@ -33,11 +33,9 @@ THE SOFTWARE.
 #include <complex>
 #include <locale>
 
-#include "varreplacer.h"
 #include "time_mem.h"
 #include "searcher.h"
 #include "occsimplifier.h"
-#include "prober.h"
 #include "distillerlong.h"
 #include "clausecleaner.h"
 #include "solutionextender.h"
@@ -50,8 +48,6 @@ THE SOFTWARE.
 #include "distillerlongwithimpl.h"
 #include "str_impl_w_impl_stamp.h"
 #include "reducedb.h"
-#include "sccfinder.h"
-#include "intree.h"
 #include "GitSHA1.h"
 #include "trim.h"
 #include "streambuffer.h"
@@ -72,11 +68,6 @@ using std::endl;
 Solver::Solver(const SolverConf *_conf, std::atomic<bool>* _must_interrupt_inter) :
     Searcher(_conf, this, _must_interrupt_inter)
 {
-    if (conf.doProbe) {
-        prober = new Prober(this);
-    }
-    intree = new InTree(this);
-
     if (conf.perform_occur_based_simp) {
         occsimplifier = new OccSimplifier(this);
     }
@@ -84,7 +75,6 @@ Solver::Solver(const SolverConf *_conf, std::atomic<bool>* _must_interrupt_inter
     dist_long_with_impl = new DistillerLongWithImpl(this);
     dist_impl_with_impl = new StrImplWImplStamp(this);
     clauseCleaner = new ClauseCleaner(this);
-    varReplacer = new VarReplacer(this);
     if (conf.doStrSubImplicit) {
         subsumeImplicit = new SubsumeImplicit(this);
     }
@@ -99,14 +89,11 @@ Solver::Solver(const SolverConf *_conf, std::atomic<bool>* _must_interrupt_inter
 
 Solver::~Solver()
 {
-    delete prober;
-    delete intree;
     delete occsimplifier;
     delete distill_long_cls;
     delete dist_long_with_impl;
     delete dist_impl_with_impl;
     delete clauseCleaner;
-    delete varReplacer;
     delete subsumeImplicit;
     delete reduceDB;
 }
@@ -277,7 +264,7 @@ bool Solver::sort_and_clean_clause(
                 << p << " whose variable has been removed (removal type: "
                 << removed_type_to_string(varData[p.var()].removed)
                 << " var-updated lit: "
-                << varReplacer->get_var_replaced_with(p)
+                << p.var()
                 << ")"
                 << endl;
 
@@ -500,19 +487,7 @@ bool Solver::addClauseHelper(vector<Lit>& ps)
             std::exit(-1);
         }
 
-        //Undo var replacement
         if (!fresh_solver) {
-            const Lit updated_lit = varReplacer->get_lit_replaced_with_outer(lit);
-            if (conf.verbosity >= 12
-                && lit != updated_lit
-            ) {
-                cout
-                << "EqLit updating outer lit " << lit
-                << " to outer lit " << updated_lit
-                << endl;
-            }
-            lit = updated_lit;
-
             //Map outer to inter, and add re-variable if need be
             if (map_outer_to_inter(lit).var() >= nVars()) {
                 new_var(false, lit.var());
@@ -522,14 +497,6 @@ bool Solver::addClauseHelper(vector<Lit>& ps)
 
     if (!fresh_solver)
         renumber_outer_to_inter_lits(ps);
-
-    #ifdef SLOW_DEBUG
-    //Check renumberer
-    for (const Lit lit: ps) {
-        const Lit updated_lit = varReplacer->get_lit_replaced_with(lit);
-        assert(lit == updated_lit);
-    }
-    #endif
 
     //Uneliminate vars
     if (!fresh_solver) {
@@ -542,14 +509,6 @@ bool Solver::addClauseHelper(vector<Lit>& ps)
             }
         }
     }
-
-    #ifdef SLOW_DEBUG
-    //Check
-    for (Lit& lit: ps) {
-        const Lit updated_lit = varReplacer->get_lit_replaced_with(lit);
-        assert(lit == updated_lit);
-    }
-    #endif
 
     return true;
 }
@@ -637,262 +596,13 @@ bool Solver::addClauseInt(vector<Lit>& ps, bool red)
     return ok;
 }
 
-void Solver::test_renumbering() const
-{
-    //Check if we renumbered the variables in the order such as to make
-    //the unknown ones first and the known/eliminated ones second
-    bool uninteresting = false;
-    bool problem = false;
-    for(size_t i = 0; i < nVars(); i++) {
-        //cout << "val[" << i << "]: " << value(i);
-
-        if (value(i)  != l_Undef)
-            uninteresting = true;
-
-        if (varData[i].removed == Removed::elimed
-            || varData[i].removed == Removed::replaced
-        ) {
-            uninteresting = true;
-            //cout << " removed" << endl;
-        } else {
-            //cout << " non-removed" << endl;
-        }
-
-        if (value(i) == l_Undef
-            && varData[i].removed != Removed::elimed
-            && varData[i].removed != Removed::replaced
-            && uninteresting
-        ) {
-            problem = true;
-        }
-    }
-    assert(!problem && "We renumbered the variables in the wrong order!");
-}
-
-void Solver::renumber_clauses(const vector<uint32_t>& outerToInter)
-{
-    //Clauses' abstractions have to be re-calculated
-    for(ClOffset offs: longIrredCls) {
-        Clause* cl = cl_alloc.ptr(offs);
-        updateLitsMap(*cl, outerToInter);
-        cl->setStrenghtened();
-    }
-
-    for(auto& lredcls: longRedCls) {
-        for(ClOffset off: lredcls) {
-            Clause* cl = cl_alloc.ptr(off);
-            updateLitsMap(*cl, outerToInter);
-            cl->setStrenghtened();
-        }
-    }
-
-    //Clauses' abstractions have to be re-calculated
-    xor_clauses_updated = true;
-    for(Xor& x: xorclauses) {
-        updateVarsMap(x, outerToInter);
-    }
-}
-
-size_t Solver::calculate_interToOuter_and_outerToInter(
-    vector<uint32_t>& outerToInter
-    , vector<uint32_t>& interToOuter
-) {
-    size_t at = 0;
-    vector<uint32_t> useless;
-    size_t numEffectiveVars = 0;
-    for(size_t i = 0; i < nVars(); i++) {
-        if (value(i) != l_Undef
-            || varData[i].removed == Removed::elimed
-            || varData[i].removed == Removed::replaced
-        ) {
-            useless.push_back(i);
-            continue;
-        }
-
-        outerToInter[i] = at;
-        interToOuter[at] = i;
-        at++;
-        numEffectiveVars++;
-    }
-
-    //Fill the rest with variables that have been removed/eliminated/set
-    for(vector<uint32_t>::const_iterator
-        it = useless.begin(), end = useless.end()
-        ; it != end
-        ; ++it
-    ) {
-        outerToInter[*it] = at;
-        interToOuter[at] = *it;
-        at++;
-    }
-    assert(at == nVars());
-
-    //Extend to nVarsOuter() --> these are just the identity transformation
-    for(size_t i = nVars(); i < nVarsOuter(); i++) {
-        outerToInter[i] = i;
-        interToOuter[i] = i;
-    }
-
-    return numEffectiveVars;
-}
-
-double Solver::calc_renumber_saving()
-{
-    uint32_t num_used = 0;
-    for(size_t i = 0; i < nVars(); i++) {
-        if (value(i) != l_Undef
-            || varData[i].removed == Removed::elimed
-            || varData[i].removed == Removed::replaced
-        ) {
-            continue;
-        }
-        num_used++;
-    }
-    double saving = 1.0-(double)num_used/(double)nVars();
-    return saving;
-}
-
-bool Solver::clean_xor_clauses_from_duplicate_and_set_vars()
-{
-    assert(decisionLevel() == 0);
-    double myTime = cpuTime();
-    XorFinder f(NULL, this);
-    for(Xor& x: xorclauses) {
-        solver->clean_xor_vars_no_prop(x.get_vars(), x.rhs);
-        if (x.size() == 0 && x.rhs == true) {
-            ok = false;
-            break;
-        }
-    }
-
-    const double time_used = cpuTime() - myTime;
-    if (conf.verbosity) {
-        cout
-        << "c [xor-clean]"
-        << conf.print_times(time_used)
-        << endl;
-    }
-
-    return okay();
-}
-
-//Beware. Cannot be called while Searcher is running.
-bool Solver::renumber_variables(bool must_renumber)
-{
-    assert(okay());
-    assert(decisionLevel() == 0);
-    if (nVars() == 0) {
-        return okay();
-    }
-
-    if (!must_renumber
-        && calc_renumber_saving() < 0.2
-    ) {
-        return okay();
-    }
-
-    #ifdef USE_GAUSS
-    solver->clear_gauss_matrices();
-    #endif
-
-    double myTime = cpuTime();
-    clauseCleaner->remove_and_clean_all();
-    if (!xorclauses.empty()) {
-        if (!clean_xor_clauses_from_duplicate_and_set_vars())
-            return false;
-    }
-
-    //outerToInter[10] = 0 ---> what was 10 is now 0.
-    vector<uint32_t> outerToInter(nVarsOuter());
-    vector<uint32_t> interToOuter(nVarsOuter());
-
-    size_t numEffectiveVars =
-        calculate_interToOuter_and_outerToInter(outerToInter, interToOuter);
-
-    //Create temporary outerToInter2
-    vector<uint32_t> interToOuter2(nVarsOuter()*2);
-    for(size_t i = 0; i < nVarsOuter(); i++) {
-        interToOuter2[i*2] = interToOuter[i]*2;
-        interToOuter2[i*2+1] = interToOuter[i]*2+1;
-    }
-
-    renumber_clauses(outerToInter);
-    CNF::updateVars(outerToInter, interToOuter);
-    PropEngine::updateVars(outerToInter, interToOuter, interToOuter2);
-    Searcher::updateVars(outerToInter, interToOuter);
-
-    if (conf.doStamp) {
-        stamp.updateVars(outerToInter, interToOuter2, seen);
-    }
-
-    //Update sub-elements' vars
-    varReplacer->updateVars(outerToInter, interToOuter);
-    if (conf.doCache) {
-        implCache.updateVars(seen, outerToInter, interToOuter2, numEffectiveVars);
-    }
-
-    //Tests
-    test_renumbering();
-    test_reflectivity_of_renumbering();
-
-    //Print results
-    const double time_used = cpuTime() - myTime;
-    if (conf.verbosity) {
-        cout
-        << "c [renumber]"
-        << conf.print_times(time_used)
-        << endl;
-    }
-
-    if (conf.doSaveMem) {
-        save_on_var_memory(numEffectiveVars);
-    }
-
-    //NOTE order heap is now wrong, but that's OK, it will be restored from
-    //backed up activities and then rebuilt at the start of Searcher
-
-    return okay();
-}
-
-void Solver::check_switchoff_limits_newvar(size_t n)
-{
-    if (conf.doStamp
-        && nVars() + n > 15ULL*1000ULL*1000ULL*conf.var_and_mem_out_mult //~1 GB of RAM
-    ) {
-        conf.doStamp = false;
-        stamp.freeMem();
-        if (conf.verbosity) {
-            cout
-            << "c Switching off stamping due to excessive number of variables"
-            << " (it would take too much memory)"
-            << endl;
-        }
-    }
-
-    if (conf.doCache
-        && nVars() + n > 5ULL*1000ULL*1000ULL*conf.var_and_mem_out_mult
-    ) {
-        conf.doCache = false;
-        implCache.free();
-
-        if (conf.verbosity) {
-            cout
-            << "c Switching off caching due to excessive number of variables"
-            << " (it would take too much memory)"
-            << endl;
-        }
-    }
-}
-
 void Solver::new_vars(size_t n)
 {
     if (n == 0) {
         return;
     }
 
-    check_switchoff_limits_newvar(n);
     Searcher::new_vars(n);
-    varReplacer->new_vars(n);
 
     if (conf.perform_occur_based_simp) {
         occsimplifier->new_vars(n);
@@ -901,10 +611,7 @@ void Solver::new_vars(size_t n)
 
 void Solver::new_var(const bool bva, const uint32_t orig_outer)
 {
-    check_switchoff_limits_newvar();
     Searcher::new_var(bva, orig_outer);
-
-    varReplacer->new_var(orig_outer);
 
     if (conf.perform_occur_based_simp) {
         occsimplifier->new_var(orig_outer);
@@ -912,19 +619,6 @@ void Solver::new_var(const bool bva, const uint32_t orig_outer)
 
     //Too expensive
     //test_reflectivity_of_renumbering();
-}
-
-void Solver::save_on_var_memory(const uint32_t newNumVars)
-{
-    //print_mem_stats();
-    minNumVars = newNumVars;
-    Searcher::save_on_var_memory();
-
-    varReplacer->save_on_var_memory();
-    if (occsimplifier) {
-        occsimplifier->save_on_var_memory();
-    }
-    //print_mem_stats();
 }
 
 void Solver::set_assumptions()
@@ -997,40 +691,6 @@ void Solver::check_model_for_assumptions() const
     }
 }
 
-void Solver::check_recursive_minimization_effectiveness(const lbool status)
-{
-    const SearchStats& srch_stats = Searcher::get_stats();
-    if (status == l_Undef
-        && conf.doRecursiveMinim
-        && srch_stats.recMinLitRem + srch_stats.litsRedNonMin > 100000
-    ) {
-        double remPercent =
-            float_div(srch_stats.recMinLitRem, srch_stats.litsRedNonMin)*100.0;
-
-        double costPerGained = float_div(srch_stats.recMinimCost, remPercent);
-        if (costPerGained > 200ULL*1000ULL*1000ULL) {
-            conf.doRecursiveMinim = false;
-            if (conf.verbosity) {
-                cout
-                << "c recursive minimization too costly: "
-                << std::fixed << std::setprecision(0) << (costPerGained/1000.0)
-                << "Kcost/(% lits removed) --> disabling"
-                << std::setprecision(2)
-                << endl;
-            }
-        } else {
-            if (conf.verbosity) {
-                cout
-                << "c recursive minimization cost OK: "
-                << std::fixed << std::setprecision(0) << (costPerGained/1000.0)
-                << "Kcost/(% lits removed)"
-                << std::setprecision(2)
-                << endl;
-            }
-        }
-    }
-}
-
 void Solver::check_minimization_effectiveness(const lbool status)
 {
     const SearchStats& search_stats = Searcher::get_stats();
@@ -1087,7 +747,6 @@ void Solver::extend_solution(const bool only_sampling_solution)
     if (conf.sampling_vars) {
         for(uint32_t outside_var: *conf.sampling_vars) {
             uint32_t outer_var = map_to_with_bva(outside_var);
-            outer_var = varReplacer->get_var_replaced_with_outer(outer_var);
             uint32_t int_var = map_outer_to_inter(outer_var);
 
             assert(varData[int_var].removed == Removed::none ||
@@ -1108,8 +767,6 @@ void Solver::extend_solution(const bool only_sampling_solution)
     if (!only_sampling_solution) {
         SolutionExtender extender(this, occsimplifier);
         extender.extend();
-    } else {
-        solver->varReplacer->extend_model_already_set();
     }
 
     //map back without BVA
@@ -1341,7 +998,6 @@ lbool Solver::iterate_until_solved()
         status = Searcher::solve(num_confl);
 
         //Check for effectiveness
-        check_recursive_minimization_effectiveness(status);
         check_minimization_effectiveness(status);
 
         //Update stats
@@ -1595,9 +1251,7 @@ void Solver::print_prop_confl_stats(
 
 void CMSGen::Solver::print_stats(const double cpu_time, const double cpu_time_total) const
 {
-    if (conf.verbStats >= 1) {
-        cout << "c ------- FINAL TOTAL SEARCH STATS ---------" << endl;
-    }
+    cout << "c ------- FINAL TOTAL SEARCH STATS ---------" << endl;
 
     if (conf.do_print_times) {
         print_stats_line("c UIP search time"
@@ -1607,13 +1261,7 @@ void CMSGen::Solver::print_stats(const double cpu_time, const double cpu_time_to
         );
     }
 
-    if (conf.verbStats >= 3) {
-        print_full_restart_stat(cpu_time, cpu_time_total);
-    } else if (conf.verbStats == 2) {
-        print_norm_stats(cpu_time, cpu_time_total);
-    } else if (conf.verbStats == 1) {
-        print_min_stats(cpu_time, cpu_time_total);
-    }
+    print_min_stats(cpu_time, cpu_time_total);
 }
 
 void Solver::print_min_stats(const double cpu_time, const double cpu_time_total) const
@@ -1631,15 +1279,6 @@ void Solver::print_min_stats(const double cpu_time, const double cpu_time_total)
         , "% vars"
     );
 
-    //Failed lit stats
-    if (conf.doProbe) {
-        if (conf.do_print_times)
-        print_stats_line("c probing time"
-            , prober->get_stats().cpu_time
-            , stats_line_percent(prober->get_stats().cpu_time, cpu_time)
-            , "% time"
-        );
-    }
     //OccSimplifier stats
     if (conf.perform_occur_based_simp) {
         if (conf.do_print_times)
@@ -1650,15 +1289,6 @@ void Solver::print_min_stats(const double cpu_time, const double cpu_time_total)
         );
         occsimplifier->get_sub_str()->get_stats().print_short(this);
     }
-    if (conf.do_print_times)
-        print_stats_line("c SCC time"
-        , varReplacer->get_scc_finder()->get_stats().cpu_time
-        , stats_line_percent(varReplacer->get_scc_finder()->get_stats().cpu_time, cpu_time)
-        , "% time"
-    );
-    varReplacer->get_scc_finder()->get_stats().print_short(NULL);
-
-    //varReplacer->get_stats().print_short(nVars());
     if (conf.do_print_times)
         print_stats_line("c distill time"
                     , distill_long_cls->get_stats().time_used
@@ -1704,210 +1334,6 @@ void Solver::print_stats_time(const double cpu_time, const double cpu_time_total
     }
 }
 
-void Solver::print_norm_stats(const double cpu_time, const double cpu_time_total) const
-{
-    sumSearchStats.print_short(sumPropStats.propagations, conf.do_print_times);
-    print_stats_line("c props/decision"
-        , float_div(propStats.propagations, sumSearchStats.decisions)
-    );
-    print_stats_line("c props/conflict"
-        , float_div(propStats.propagations, sumConflicts)
-    );
-
-    print_stats_line("c 0-depth assigns", trail.size()
-        , stats_line_percent(trail.size(), nVars())
-        , "% vars"
-    );
-    print_stats_line("c 0-depth assigns by CNF"
-        , zeroLevAssignsByCNF
-        , stats_line_percent(zeroLevAssignsByCNF, nVars())
-        , "% vars"
-    );
-
-    print_stats_line("c reduceDB time"
-        , reduceDB->get_total_time()
-        , stats_line_percent(reduceDB->get_total_time(), cpu_time)
-        , "% time"
-    );
-
-    //Failed lit stats
-    if (conf.doProbe
-        && prober
-    ) {
-        prober->get_stats().print_short(this, 0, 0);
-        if (conf.do_print_times)
-            print_stats_line("c probing time"
-            , prober->get_stats().cpu_time
-            , stats_line_percent(prober->get_stats().cpu_time, cpu_time)
-            , "% time"
-            );
-
-        prober->get_stats().print_short(this, 0, 0);
-    }
-    //OccSimplifier stats
-    if (conf.perform_occur_based_simp) {
-        if (conf.do_print_times)
-        print_stats_line("c OccSimplifier time"
-            , occsimplifier->get_stats().total_time(occsimplifier)
-            , stats_line_percent(occsimplifier->get_stats().total_time(occsimplifier) ,cpu_time)
-            , "% time"
-        );
-        occsimplifier->get_stats().print_extra_times();
-        occsimplifier->get_sub_str()->get_stats().print_short(this);
-    }
-    print_stats_line("c SCC time"
-        , varReplacer->get_scc_finder()->get_stats().cpu_time
-        , stats_line_percent(varReplacer->get_scc_finder()->get_stats().cpu_time, cpu_time)
-        , "% time"
-    );
-    varReplacer->get_scc_finder()->get_stats().print_short(NULL);
-    varReplacer->print_some_stats(cpu_time);
-
-    //varReplacer->get_stats().print_short(nVars());
-    print_stats_line("c distill time"
-                    , distill_long_cls->get_stats().time_used
-                    , stats_line_percent(distill_long_cls->get_stats().time_used, cpu_time)
-                    , "% time"
-    );
-    print_stats_line("c strength cache-irred time"
-                    , dist_long_with_impl->get_stats().irredCacheBased.cpu_time
-                    , stats_line_percent(dist_long_with_impl->get_stats().irredCacheBased.cpu_time, cpu_time)
-                    , "% time"
-    );
-    print_stats_line("c strength cache-red time"
-                    , dist_long_with_impl->get_stats().redCacheBased.cpu_time
-                    , stats_line_percent(dist_long_with_impl->get_stats().redCacheBased.cpu_time, cpu_time)
-                    , "% time"
-    );
-    if (conf.doCache) {
-        implCache.print_statsSort(this);
-    }
-
-    if (conf.do_print_times) {
-        print_stats_line("c Conflicts in UIP"
-            , sumConflicts
-            , float_div(sumConflicts, cpu_time)
-            , "confl/time_this_thread"
-        );
-    } else {
-        print_stats_line("c Conflicts in UIP", sumConflicts);
-    }
-    double vm_usage;
-    print_stats_line("c Mem used"
-        , (double)memUsedTotal(vm_usage)/(1024UL*1024UL)
-        , "MB"
-    );
-    print_stats_time(cpu_time, cpu_time_total);
-}
-
-void Solver::print_full_restart_stat(const double cpu_time, const double cpu_time_total) const
-{
-    cout << "c All times are for this thread only except if explicity specified" << endl;
-    sumSearchStats.print(sumPropStats.propagations, conf.do_print_times);
-    sumPropStats.print(sumSearchStats.cpu_time);
-    print_stats_line("c props/decision"
-        , float_div(propStats.propagations, sumSearchStats.decisions)
-    );
-    print_stats_line("c props/conflict"
-        , float_div(propStats.propagations, sumConflicts)
-    );
-    cout << "c ------- FINAL TOTAL SOLVING STATS END ---------" << endl;
-    //reduceDB->get_total_time().print(cpu_time);
-
-    print_stats_line("c 0-depth assigns", trail.size()
-        , stats_line_percent(trail.size(), nVarsOuter())
-        , "% vars"
-    );
-    print_stats_line("c 0-depth assigns by CNF"
-        , zeroLevAssignsByCNF
-        , stats_line_percent(zeroLevAssignsByCNF, nVarsOutside())
-        , "% vars"
-    );
-
-    //Failed lit stats
-    if (conf.doProbe) {
-        if (conf.do_print_times)
-            print_stats_line("c probing time"
-            , prober->get_stats().cpu_time
-            , stats_line_percent(prober->get_stats().cpu_time, cpu_time)
-            , "% time"
-            );
-
-        prober->get_stats().print(nVarsOuter(), conf.do_print_times);
-    }
-
-    //OccSimplifier stats
-    if (conf.perform_occur_based_simp) {
-        if (conf.do_print_times)
-            print_stats_line("c OccSimplifier time"
-            , occsimplifier->get_stats().total_time(occsimplifier)
-            , stats_line_percent(occsimplifier->get_stats().total_time(occsimplifier), cpu_time)
-            , "% time"
-            );
-
-        occsimplifier->get_stats().print(nVarsOuter(), occsimplifier);
-        occsimplifier->get_sub_str()->get_stats().print();
-    }
-
-    //TODO after TRI to LONG conversion
-    /*if (occsimplifier && conf.doGateFind) {
-        occsimplifier->print_gatefinder_stats();
-    }*/
-
-    //VarReplacer stats
-    if (conf.do_print_times)
-        print_stats_line("c SCC time"
-        , varReplacer->get_scc_finder()->get_stats().cpu_time
-        , stats_line_percent(varReplacer->get_scc_finder()->get_stats().cpu_time, cpu_time)
-        , "% time"
-        );
-    varReplacer->get_scc_finder()->get_stats().print();
-
-    varReplacer->get_stats().print(nVarsOuter());
-    varReplacer->print_some_stats(cpu_time);
-
-    //DistillerAllWithAll stats
-    if (conf.do_print_times)
-        print_stats_line("c distill time"
-                    , distill_long_cls->get_stats().time_used
-                    , stats_line_percent(distill_long_cls->get_stats().time_used, cpu_time)
-                    , "% time");
-    distill_long_cls->get_stats().print(nVarsOuter());
-
-    if (conf.do_print_times)
-        print_stats_line("c strength cache-irred time"
-                    , dist_long_with_impl->get_stats().irredCacheBased.cpu_time
-                    , stats_line_percent(dist_long_with_impl->get_stats().irredCacheBased.cpu_time, cpu_time)
-                    , "% time");
-    if (conf.do_print_times)
-        print_stats_line("c strength cache-red time"
-                    , dist_long_with_impl->get_stats().redCacheBased.cpu_time
-                    , stats_line_percent(dist_long_with_impl->get_stats().redCacheBased.cpu_time, cpu_time)
-                    , "% time");
-    dist_long_with_impl->get_stats().print();
-
-    if (conf.doStrSubImplicit) {
-        subsumeImplicit->get_stats().print("");
-    }
-
-    if (conf.doCache) {
-        implCache.print_stats(this);
-    }
-
-    //Other stats
-    if (conf.do_print_times) {
-        print_stats_line("c Conflicts in UIP"
-            , sumConflicts
-            , float_div(sumConflicts, cpu_time)
-            , "confl/time_this_thread"
-        );
-    } else {
-        print_stats_line("c Conflicts in UIP", sumConflicts);
-    }
-    print_stats_time(cpu_time, cpu_time_total);
-    print_mem_stats();
-}
-
 uint64_t Solver::print_watch_mem_used(const uint64_t rss_mem_used) const
 {
     size_t alloc = watches.mem_used_alloc();
@@ -1945,131 +1371,6 @@ uint64_t Solver::mem_used_vardata() const
     mem += varData.capacity()*sizeof(VarData);
 
     return mem;
-}
-
-void Solver::print_mem_stats() const
-{
-    double vm_mem_used = 0;
-    const uint64_t rss_mem_used = memUsedTotal(vm_mem_used);
-    print_stats_line("c Mem used"
-        , rss_mem_used/(1024UL*1024UL)
-        , "MB"
-    );
-    uint64_t account = 0;
-
-    account += print_mem_used_longclauses(rss_mem_used);
-    account += print_watch_mem_used(rss_mem_used);
-
-    size_t mem = 0;
-    mem += mem_used_vardata();
-    print_stats_line("c Mem for assings&vardata"
-        , mem/(1024UL*1024UL)
-        , "MB"
-        , stats_line_percent(mem, rss_mem_used)
-        , "%"
-    );
-    account += mem;
-
-    mem = implCache.mem_used();
-    print_stats_line("c Mem for implication cache"
-        , mem/(1024UL*1024UL)
-        , "MB"
-        , stats_line_percent(mem, rss_mem_used)
-        , "%"
-    );
-    account += mem;
-
-    account += print_stamp_mem(rss_mem_used);
-
-    mem = mem_used();
-    print_stats_line("c Mem for search&solve"
-        , mem/(1024UL*1024UL)
-        , "MB"
-        , stats_line_percent(mem, rss_mem_used)
-        , "%"
-    );
-    account += mem;
-
-    mem = CNF::mem_used_renumberer();
-    print_stats_line("c Mem for renumberer"
-        , mem/(1024UL*1024UL)
-        , "MB"
-        , stats_line_percent(mem, rss_mem_used)
-        , "%"
-    );
-    account += mem;
-
-    if (occsimplifier) {
-        mem = occsimplifier->mem_used();
-        print_stats_line("c Mem for occsimplifier"
-            , mem/(1024UL*1024UL)
-            , "MB"
-            , stats_line_percent(mem, rss_mem_used)
-            , "%"
-        );
-        account += mem;
-
-        mem = occsimplifier->mem_used_xor();
-        print_stats_line("c Mem for xor-finder"
-            , mem/(1024UL*1024UL)
-            , "MB"
-            , stats_line_percent(mem, rss_mem_used)
-            , "%"
-        );
-        account += mem;
-    }
-
-    mem = varReplacer->mem_used();
-    print_stats_line("c Mem for varReplacer&SCC"
-        , mem/(1024UL*1024UL)
-        , "MB"
-        , stats_line_percent(mem, rss_mem_used)
-        , "%"
-    );
-    account += mem;
-
-    if (subsumeImplicit) {
-        mem = subsumeImplicit->mem_used();
-        print_stats_line("c Mem for impl subsume"
-            , mem/(1024UL*1024UL)
-            , "MB"
-            , stats_line_percent(mem, rss_mem_used)
-            , "%"
-        );
-        account += mem;
-    }
-
-
-    mem = distill_long_cls->mem_used();
-    mem += dist_long_with_impl->mem_used();
-    mem += dist_impl_with_impl->mem_used();
-    print_stats_line("c Mem for 3 distills"
-        , mem/(1024UL*1024UL)
-        , "MB"
-        , stats_line_percent(mem, rss_mem_used)
-        , "%"
-    );
-    account += mem;
-
-    if (prober) {
-        mem = prober->mem_used() + intree->mem_used();
-        print_stats_line("c Mem for prober+intree"
-            , mem/(1024UL*1024UL)
-            , "MB"
-            , stats_line_percent(mem, rss_mem_used)
-            , "%"
-        );
-        account += mem;
-    }
-
-    print_stats_line("c Accounted for mem (rss)"
-        , stats_line_percent(account, rss_mem_used)
-        , "%"
-    );
-    print_stats_line("c Accounted for mem (vm)"
-        , stats_line_percent(account, vm_mem_used)
-        , "%"
-    );
 }
 
 void Solver::print_clause_size_distrib()
@@ -2113,72 +1414,6 @@ void Solver::print_clause_size_distrib()
     << " larger: " << sizeLarge << endl;
 }
 
-
-vector<Lit> Solver::get_zero_assigned_lits(const bool backnumber,
-                                           const bool only_nvars) const
-{
-    vector<Lit> lits;
-    assert(decisionLevel() == 0);
-    size_t until;
-    if (only_nvars) {
-        until = nVars();
-    } else {
-        until = assigns.size();
-    }
-    for(size_t i = 0; i < until; i++) {
-        if (assigns[i] != l_Undef) {
-            Lit lit(i, assigns[i] == l_False);
-
-            //Update to higher-up
-            lit = varReplacer->get_lit_replaced_with(lit);
-            if (varData[lit.var()].is_bva == false) {
-                if (backnumber) {
-                    lits.push_back(map_inter_to_outer(lit));
-                } else {
-                    lits.push_back(lit);
-                }
-
-            }
-
-            //Everything it repaces has also been set
-            const vector<uint32_t> vars = varReplacer->get_vars_replacing(lit.var());
-            for(const uint32_t var: vars) {
-                if (varData[var].is_bva)
-                    continue;
-
-                Lit tmp_lit = Lit(var, false);
-                assert(varReplacer->get_lit_replaced_with(tmp_lit).var() == lit.var());
-                if (lit != varReplacer->get_lit_replaced_with(tmp_lit)) {
-                    tmp_lit ^= true;
-                }
-                assert(lit == varReplacer->get_lit_replaced_with(tmp_lit));
-
-                if (backnumber) {
-                    lits.push_back(map_inter_to_outer(tmp_lit));
-                } else {
-                    lits.push_back(tmp_lit);
-                }
-            }
-        }
-    }
-
-    //Remove duplicates. Because of above replacing-mimicing algo
-    //multipe occurrences of literals can be inside
-    std::sort(lits.begin(), lits.end());
-    vector<Lit>::iterator it = std::unique (lits.begin(), lits.end());
-    lits.resize( std::distance(lits.begin(),it) );
-
-    //Update to outer without BVA
-    if (backnumber) {
-        vector<uint32_t> my_map = build_outer_to_without_bva_map();
-        updateLitsMap(lits, my_map);
-        for(const Lit lit: lits) {
-            assert(lit.var() < nVarsOutside());
-        }
-    }
-
-    return lits;
-}
 
 bool Solver::verify_model_implicit_clauses() const
 {
@@ -2277,7 +1512,6 @@ size_t Solver::get_num_nonfree_vars() const
             nonfree += occsimplifier->get_num_elimed_vars();
         }
     }
-    nonfree += varReplacer->get_num_replaced_vars();
     return nonfree;
 }
 
@@ -2536,66 +1770,6 @@ void Solver::check_too_large_variable_number(const vector<Lit>& lits) const
     }
 }
 
-vector<pair<Lit, Lit> > Solver::get_all_binary_xors() const
-{
-    vector<pair<Lit, Lit> > bin_xors = varReplacer->get_all_binary_xors_outer();
-
-    //Update to outer without BVA
-    vector<pair<Lit, Lit> > ret;
-    const vector<uint32_t> my_map = build_outer_to_without_bva_map();
-    for(std::pair<Lit, Lit> p: bin_xors) {
-        if (p.first.var() < my_map.size()
-            && p.second.var() < my_map.size()
-        ) {
-            ret.push_back(std::make_pair(
-                getUpdatedLit(p.first, my_map)
-                , getUpdatedLit(p.second, my_map)
-            ));
-        }
-    }
-
-    for(const std::pair<Lit, Lit>& val: ret) {
-        assert(val.first.var() < nVarsOutside());
-        assert(val.second.var() < nVarsOutside());
-    }
-
-    return ret;
-}
-
-void Solver::update_assumptions_after_varreplace()
-{
-    #ifdef SLOW_DEBUG
-    for(AssumptionPair& lit_pair: assumptions) {
-        const Lit inter_lit = map_outer_to_inter(lit_pair.lit_outer);
-        assert(inter_lit.var() < varData.size());
-        if (varData[inter_lit.var()].assumption == l_Undef) {
-            cout << "Assump " << inter_lit << " has .assumption : "
-            << varData[inter_lit.var()].assumption << endl;
-        }
-        assert(varData[inter_lit.var()].assumption != l_Undef);
-    }
-    #endif
-
-    //Update assumptions
-    for(AssumptionPair& lit_pair: assumptions) {
-        const Lit orig = lit_pair.lit_outer;
-        lit_pair.lit_outer = varReplacer->get_lit_replaced_with_outer(orig);
-
-        //remove old from set + add new to set
-        if (orig != lit_pair.lit_outer) {
-            const Lit old_inter_lit = map_outer_to_inter(orig);
-            const Lit new_inter_lit = map_outer_to_inter(lit_pair.lit_outer);
-            varData[old_inter_lit.var()].assumption = l_Undef;
-            varData[new_inter_lit.var()].assumption =
-                new_inter_lit.sign() ? l_False: l_True;
-        }
-    }
-
-    #ifdef SLOW_DEBUG
-    check_assumptions_sanity();
-    #endif
-}
-
 //TODO later, this can be removed, get_num_free_vars() is MUCH cheaper to
 //compute but may have some bugs here-and-there
 uint32_t Solver::num_active_vars() const
@@ -2642,132 +1816,9 @@ uint32_t Solver::num_active_vars() const
 
     assert(removed_set == ((decisionLevel() == 0) ? trail.size() : trail_lim[0]));
 
-    assert(removed_replaced == varReplacer->get_num_replaced_vars());
     assert(numActive == get_num_free_vars());
 
     return numActive;
-}
-
-lbool Solver::load_solution_from_file(const string& fname)
-{
-    //At this point, model is set up, we just need to fill the l_Undef in
-    //from assigns
-    lbool status = l_Undef;
-    FILE* input_stream = fopen(fname.c_str(), "r");
-    if (input_stream == NULL) {
-        std::cerr << "ERROR: could not open solution file "
-        << fname
-        << endl;
-        std::exit(-1);
-    }
-    StreamBuffer<FILE*, FN> in(input_stream);
-
-    unsigned lineNum = 0;
-    std::string str;
-    bool sol_already_seen = false;
-    for (;;) {
-        in.skipWhitespace();
-        switch (*in) {
-            case EOF:
-                goto end;
-            case 's': {
-                if (sol_already_seen) {
-                    std::cerr << "ERROR: The input file you gave for solution extension contains more than one line starting with 's', which indicates more than one solution! That is not supported!" << endl;
-                    exit(-1);
-                }
-                sol_already_seen = true;
-                ++in;
-                in.skipWhitespace();
-                in.parseString(str);
-                if (str == "SATISFIABLE") {
-                    status = l_True;
-                } else if (str == "UNSATISFIABLE") {
-                    status = l_False;
-                    goto end;
-                } else if (str == "INDETERMINATE") {
-                    std::cerr << "The solution given for preproc extension is INDETERMINATE -- we cannot extend it!" << endl;
-                    exit(-1);
-                } else {
-                    std::cerr << "ERROR: Cannot parse solution line starting with 's'"
-                    << endl;
-                    std::exit(-1);
-                }
-                in.skipLine();
-                lineNum++;
-                break;
-            }
-            case 'v': {
-                if (status == l_False) {
-                    std::cerr << "ERROR: The solution you gave is UNSAT but it has 'v' lines. This is definietely wrong." << endl;
-                    exit(-1);
-                }
-                ++in;
-                parse_v_line(&in, lineNum);
-                in.skipLine();
-                lineNum++;
-                break;
-            }
-            case '\n':
-                std::cerr
-                << "c WARNING: Empty line at line number " << lineNum+1
-                << " -- this is not part of the DIMACS specifications. Ignoring."
-                << endl;
-                in.skipLine();
-                lineNum++;
-                break;
-            default:
-                in.skipLine();
-                lineNum++;
-                break;
-        }
-    }
-
-    end:
-    fclose(input_stream);
-    return status;
-}
-
-template<typename A>
-void Solver::parse_v_line(A* in, const size_t lineNum)
-{
-    model.resize(nVarsOuter(), l_Undef);
-
-    int32_t parsed_lit;
-    uint32_t var;
-    for (;;) {
-        if (!in->parseInt(parsed_lit, lineNum, true)) {
-            exit(-1);
-        }
-        if (parsed_lit == std::numeric_limits<int32_t>::max()) {
-            break;
-        }
-        if (parsed_lit == 0) break;
-        var = abs(parsed_lit)-1;
-        if (var >= nVars()
-            || var >= model.size()
-            || var >= varData.size()
-        ) {
-            std::cerr
-            << "ERROR! "
-            << "Variable in solution is too large: " << var +1 << endl
-            << "--> At line " << lineNum+1
-            << endl;
-            std::exit(-1);
-        }
-
-        //Don't overwrite previously computed values
-        if (model[var] == l_Undef
-            && varData[var].removed == Removed::none
-        ) {
-            model[var] = parsed_lit < 0 ? l_False : l_True;
-            if (conf.verbosity >= 10) {
-                uint32_t outer_var = map_inter_to_outer(var);
-                cout << "Read V line: model for inter var " << (var+1)
-                << " (outer ver for this is: " << outer_var+1 << ")"
-                << " set to " << model[var] << endl;
-            }
-        }
-    }
 }
 
 
@@ -2871,74 +1922,6 @@ void Solver::check_stats(const bool allowFreed) const
     assert(numLitsIrred == litStats.irredLits);
 }
 
-vector<Lit> Solver::get_toplevel_units_internal(bool outer_numbering) const
-{
-    assert(!outer_numbering);
-    vector<Lit> units;
-    for(size_t i = 0; i < nVars(); i++) {
-        if (value(i) != l_Undef) {
-            Lit l = Lit(i, value(i) == l_False);
-            units.push_back(l);
-        }
-    }
-
-    return units;
-}
-
-vector<Xor> Solver::get_recovered_xors(bool elongate)
-{
-    vector<Xor> xors_ret;
-    if (elongate && solver->okay()) {
-        XorFinder finder(NULL, this);
-        auto xors = xorclauses;
-
-        //YEP -- the solver state can turn to OK=false
-        finder.xor_together_xors(xors);
-        //YEP -- the solver state can turn to OK=false
-        if (solver->okay()) {
-            finder.add_new_truths_from_xors(xors);
-        }
-        //YEP -- the solver state can turn to OK=false
-
-        renumber_xors_to_outside(xors, xors_ret);
-        return xors_ret;
-    } else {
-        renumber_xors_to_outside(xorclauses, xors_ret);
-        return xors_ret;
-    }
-}
-
-void Solver::renumber_xors_to_outside(const vector<Xor>& xors, vector<Xor>& xors_ret)
-{
-    const vector<uint32_t> outer_to_without_bva_map = solver->build_outer_to_without_bva_map();
-
-    if (conf.verbosity >= 5) {
-        cout << "XORs before outside numbering:" << endl;
-        for(auto& x: xors) {
-            cout << x << endl;
-        }
-    }
-
-    for(auto& x: xors) {
-        bool OK = true;
-        for(const auto v: x.get_vars()) {
-            if (varData[v].is_bva) {
-                OK = false;
-                break;
-            }
-        }
-        if (!OK) {
-            continue;
-        }
-
-        vector<uint32_t> t = xor_outer_numbered(x.get_vars());
-        for(auto& v: t) {
-            v = outer_to_without_bva_map[v];
-        }
-        xors_ret.push_back(Xor(t, x.rhs));
-    }
-}
-
 #ifdef USE_GAUSS
 bool Solver::init_all_matrices()
 {
@@ -2968,128 +1951,6 @@ bool Solver::init_all_matrices()
 }
 #endif //USE_GAUSS
 
-
-void Solver::start_getting_small_clauses(const uint32_t max_len, const uint32_t max_glue)
-{
-    if (!ok) {
-        std::cerr << "ERROR: the system is in UNSAT state, learnt clauses are meaningless!" <<endl;
-        exit(-1);
-    }
-    if (!learnt_clause_query_outer_to_without_bva_map.empty()) {
-        std::cerr << "ERROR: You forgot to call end_getting_small_clauses() last time!" <<endl;
-        exit(-1);
-    }
-
-    assert(learnt_clause_query_at == std::numeric_limits<uint32_t>::max());
-    assert(learnt_clause_query_watched_at == std::numeric_limits<uint32_t>::max());
-    assert(learnt_clause_query_watched_at_sub == std::numeric_limits<uint32_t>::max());
-    assert(max_len >= 2);
-
-    learnt_clause_query_at = 0;
-    learnt_clause_query_watched_at = 0;
-    learnt_clause_query_watched_at_sub = 0;
-    learnt_clause_query_max_len = max_len;
-    learnt_clause_query_max_glue = max_glue;
-    learnt_clause_query_outer_to_without_bva_map = solver->build_outer_to_without_bva_map();
-}
-
-bool Solver::get_next_small_clause(vector<Lit>& out)
-{
-    assert(ok);
-
-    while(learnt_clause_query_watched_at < solver->nVars()*2) {
-        Lit l = Lit::toLit(learnt_clause_query_watched_at);
-        watch_subarray_const ws = watches[l];
-        while(learnt_clause_query_watched_at_sub < ws.size()) {
-            const Watched& w = ws[learnt_clause_query_watched_at_sub];
-            if (w.isBin() && w.lit2() < l && w.red()) {
-                out.clear();
-                out.push_back(l);
-                out.push_back(w.lit2());
-                out = clause_outer_numbered(out);
-                if (all_vars_outside(out)) {
-                    learnt_clausee_query_map_without_bva(out);
-                    learnt_clause_query_watched_at_sub++;
-                    return true;
-                }
-            }
-            learnt_clause_query_watched_at_sub++;
-        }
-        learnt_clause_query_watched_at++;
-        learnt_clause_query_watched_at_sub = 0;
-    }
-
-    while(learnt_clause_query_at < longRedCls[0].size()) {
-        const ClOffset offs = longRedCls[0][learnt_clause_query_at];
-        const Clause* cl = cl_alloc.ptr(offs);
-        if (cl->size() <= learnt_clause_query_max_len
-            && cl->stats.glue <= learnt_clause_query_max_glue
-        ) {
-            out = clause_outer_numbered(*cl);
-            if (all_vars_outside(out)) {
-                learnt_clausee_query_map_without_bva(out);
-                learnt_clause_query_at++;
-                return true;
-            }
-        }
-        learnt_clause_query_at++;
-    }
-
-    assert(learnt_clause_query_at >= longRedCls[0].size());
-    uint32_t at_lev1 = learnt_clause_query_at-longRedCls[0].size();
-    while(at_lev1 < longRedCls[1].size()) {
-        const ClOffset offs = longRedCls[1][at_lev1];
-        const Clause* cl = cl_alloc.ptr(offs);
-        if (cl->size() <= learnt_clause_query_max_len) {
-            out = clause_outer_numbered(*cl);
-            if (all_vars_outside(out)) {
-                learnt_clausee_query_map_without_bva(out);
-                learnt_clause_query_at++;
-                return true;
-            }
-        }
-        learnt_clause_query_at++;
-        at_lev1++;
-    }
-    return false;
-}
-
-void Solver::end_getting_small_clauses()
-{
-    if (!ok) {
-        std::cerr << "ERROR: the system is in UNSAT state, learnt clauses are meaningless!" <<endl;
-        exit(-1);
-    }
-
-    learnt_clause_query_at = std::numeric_limits<uint32_t>::max();
-    learnt_clause_query_watched_at = std::numeric_limits<uint32_t>::max();
-    learnt_clause_query_watched_at_sub = std::numeric_limits<uint32_t>::max();
-    learnt_clause_query_outer_to_without_bva_map.clear();
-    learnt_clause_query_outer_to_without_bva_map.shrink_to_fit();
-}
-
-bool Solver::all_vars_outside(const vector<Lit>& cl) const
-{
-    for(const auto& l: cl) {
-        if (varData[map_outer_to_inter(l.var())].is_bva)
-            return false;
-    }
-    return true;
-}
-
-void Solver::learnt_clausee_query_map_without_bva(vector<Lit>& cl)
-{
-    for(auto& l: cl) {
-        l = Lit(learnt_clause_query_outer_to_without_bva_map[l.var()], l.sign());
-    }
-}
-
-void Solver::add_empty_cl_to_drat()
-{
-    *drat << add
-    << fin;
-    drat->flush();
-}
 
 void Solver::check_assigns_for_assumptions() const
 {

@@ -32,7 +32,6 @@ THE SOFTWARE.
 
 #include "constants.h"
 #include "solvertypes.h"
-#include "implcache.h"
 #include "propengine.h"
 #include "searcher.h"
 #include "clauseusagestats.h"
@@ -47,24 +46,15 @@ using std::vector;
 using std::pair;
 using std::string;
 
-class VarReplacer;
 class ClauseCleaner;
-class Prober;
 class OccSimplifier;
-class SCCFinder;
 class DistillerLong;
 class DistillerLongWithImpl;
 class StrImplWImplStamp;
-class CalcDefPolars;
 class SolutionExtender;
-class ImplCache;
-class CardFinder;
 class SubsumeStrengthen;
 class SubsumeImplicit;
-class DataSync;
-class SharedData;
 class ReduceDB;
-class InTree;
 
 struct SolveStats
 {
@@ -89,7 +79,6 @@ class Solver : public Searcher
         lbool simplify_with_assumptions(const vector<Lit>* _assumptions = NULL);
 
         //drat for SAT problems
-        void add_empty_cl_to_drat();
 
         //Querying model
         lbool model_value (const Lit p) const;  ///<Found model value for lit
@@ -99,14 +88,9 @@ class Solver : public Searcher
         const vector<lbool>& get_model() const;
         const vector<Lit>& get_decisions_reaching_model() const;
         const vector<Lit>& get_final_conflict() const;
-        vector<pair<Lit, Lit> > get_all_binary_xors() const;
-        vector<Xor> get_recovered_xors(bool elongate);
         bool get_decision_reaching_valid() const;
 
         //get learnt clauses
-        void start_getting_small_clauses(uint32_t max_len, uint32_t max_glue);
-        bool get_next_small_clause(std::vector<Lit>& out);
-        void end_getting_small_clauses();
 
         void dump_irred_clauses(std::ostream *out) const;
         void dump_red_clauses(std::ostream *out) const;
@@ -117,7 +101,6 @@ class Solver : public Searcher
         static const char* get_version_sha1();
         static const char* get_compilation_env();
 
-        vector<Lit> get_zero_assigned_lits(const bool backnumber = true, bool only_nvars = false) const;
         void     print_stats(const double cpu_time, const double cpu_time_total) const;
         void     print_stats_time(const double cpu_time, const double cpu_time_total) const;
         void     print_clause_stats() const;
@@ -130,7 +113,6 @@ class Solver : public Searcher
         size_t   get_num_long_red_cls() const;
         size_t get_num_vars_elimed() const;
         uint32_t num_active_vars() const;
-        void print_mem_stats() const;
         uint64_t print_watch_mem_used(uint64_t totalMem) const;
         const SolveStats& get_solve_stats() const;
         const SearchStats& get_stats() const;
@@ -141,18 +123,12 @@ class Solver : public Searcher
 
         //Checks
         void check_implicit_propagated() const;
-        bool find_with_stamp_a_or_b(Lit a, Lit b) const;
-        bool find_with_cache_a_or_b(Lit a, Lit b, int64_t* limit) const;
         bool find_with_watchlist_a_or_b(Lit a, Lit b, int64_t* limit) const;
 
         //Systems that are used to accompilsh the tasks
         ClauseCleaner*         clauseCleaner = NULL;
-        VarReplacer*           varReplacer = NULL;
         SubsumeImplicit*       subsumeImplicit = NULL;
-        DataSync*              datasync = NULL;
         ReduceDB*              reduceDB = NULL;
-        Prober*                prober = NULL;
-        InTree*                intree = NULL;
         OccSimplifier*         occsimplifier = NULL;
         DistillerLong*         distill_long_cls = NULL;
         DistillerLongWithImpl* dist_long_with_impl = NULL;
@@ -165,12 +141,8 @@ class Solver : public Searcher
         void set_decision_var(const uint32_t var);
         bool fully_enqueue_these(const vector<Lit>& toEnqueue);
         bool fully_enqueue_this(const Lit lit);
-        void update_assumptions_after_varreplace();
 
         //State load/unload
-        template<typename A>
-        void parse_v_line(A* in, const size_t lineNum);
-        lbool load_solution_from_file(const string& fname);
 
         uint64_t getNumLongClauses() const;
         bool addClause(const vector<Lit>& ps, const bool red = false);
@@ -235,10 +207,8 @@ class Solver : public Searcher
         template<class T> vector<uint32_t> xor_outer_numbered(const T& cl) const;
         size_t mem_used() const;
         //Not Private for testing (maybe could be called from outside)
-        bool renumber_variables(bool must_renumber = true);
 
         uint32_t undefine(vector<uint32_t>& trail_lim_vars);
-        vector<Lit> get_toplevel_units_internal(bool outer_numbering) const;
 
         #ifdef USE_GAUSS
         bool init_all_matrices();
@@ -261,11 +231,9 @@ class Solver : public Searcher
         void free_cl(ClOffset offs);
 
         //Helper
-        void renumber_xors_to_outside(const vector<Xor>& xors, vector<Xor>& xors_ret);
         void testing_set_solver_not_fresh();
 
     private:
-        friend class Prober;
         friend class ClauseDumper;
         #ifdef CMS_TESTING_ENABLED
         FRIEND_TEST(SearcherTest, pickpolar_auto_not_changed_by_simp);
@@ -308,13 +276,10 @@ class Solver : public Searcher
                 }
             }
         }
-        void check_switchoff_limits_newvar(size_t n = 1);
         vector<Lit> outside_assumptions;
 
         //Stats printing
-        void print_norm_stats(const double cpu_time, const double cpu_time_total) const;
         void print_min_stats(const double cpu_time, const double cpu_time_total) const;
-        void print_full_restart_stat(const double cpu_time, const double cpu_time_total) const;
 
         lbool simplify_problem(const bool startup);
         bool must_stop_inprocessing() const;
@@ -322,7 +287,6 @@ class Solver : public Searcher
         lbool inprocess(const bool startup);
         SolveStats solveStats;
         void check_minimization_effectiveness(lbool status);
-        void check_recursive_minimization_effectiveness(const lbool status);
         void extend_solution(const bool only_indep_solution);
         void check_too_many_low_glues();
         bool adjusted_glue_cutoff_if_too_many = false;
@@ -332,31 +296,8 @@ class Solver : public Searcher
         mutable std::vector<Lit> tmpCl;
         mutable std::vector<uint32_t> tmpXor;
 
-
-        //learnt clause querying
-        uint32_t learnt_clause_query_max_len = std::numeric_limits<uint32_t>::max();
-        uint32_t learnt_clause_query_max_glue = std::numeric_limits<uint32_t>::max();
-        uint32_t learnt_clause_query_at = std::numeric_limits<uint32_t>::max();
-        uint32_t learnt_clause_query_watched_at = std::numeric_limits<uint32_t>::max();
-        uint32_t learnt_clause_query_watched_at_sub = std::numeric_limits<uint32_t>::max();
-        vector<uint32_t> learnt_clause_query_outer_to_without_bva_map;
-        bool all_vars_outside(const vector<Lit>& cl) const;
-        void learnt_clausee_query_map_without_bva(vector<Lit>& cl);
-
-        /////////////////////////////
-        //Renumberer
-        double calc_renumber_saving();
         void free_unused_watches();
         uint64_t last_full_watch_consolidate = 0;
-        void save_on_var_memory(uint32_t newNumVars);
-        void unSaveVarMem();
-        size_t calculate_interToOuter_and_outerToInter(
-            vector<uint32_t>& outerToInter
-            , vector<uint32_t>& interToOuter
-        );
-        void renumber_clauses(const vector<uint32_t>& outerToInter);
-        void test_renumbering() const;
-        bool clean_xor_clauses_from_duplicate_and_set_vars();
 
         /////////////////////////////
         // SAT solution verification
@@ -472,54 +413,6 @@ inline lbool Solver::simplify_with_assumptions(
     fresh_solver = false;
     move_to_outside_assumps(_assumptions);
     return simplify_problem_outside();
-}
-
-inline bool Solver::find_with_stamp_a_or_b(Lit a, const Lit b) const
-{
-    //start STAMP of A < start STAMP of B
-    //end STAMP of A > start STAMP of B
-    //means: ~A V B is inside
-    //so, invert A
-    a = ~a;
-
-    const uint64_t start_inv_other = solver->stamp.tstamp[(a).toInt()].start[STAMP_IRRED];
-    const uint64_t start_eqLit = solver->stamp.tstamp[b.toInt()].end[STAMP_IRRED];
-    if (start_inv_other < start_eqLit) {
-        const uint64_t end_inv_other = solver->stamp.tstamp[(a).toInt()].end[STAMP_IRRED];
-        const uint64_t end_eqLit = solver->stamp.tstamp[b.toInt()].end[STAMP_IRRED];
-        if (end_inv_other > end_eqLit) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-inline bool Solver::find_with_cache_a_or_b(Lit a, Lit b, int64_t* limit) const
-{
-    const vector<LitExtra>& cache = solver->implCache[a].lits;
-    *limit -= cache.size();
-    for (LitExtra cacheLit: cache) {
-        if (cacheLit.getOnlyIrredBin()
-            && cacheLit.getLit() == b
-        ) {
-            return true;
-        }
-    }
-
-    std::swap(a,b);
-
-    const vector<LitExtra>& cache2 = solver->implCache[a].lits;
-    *limit -= cache2.size();
-    for (LitExtra cacheLit: cache) {
-        if (cacheLit.getOnlyIrredBin()
-            && cacheLit.getLit() == b
-        ) {
-            return true;
-        }
-    }
-
-    return false;
 }
 
 inline bool Solver::find_with_watchlist_a_or_b(Lit a, Lit b, int64_t* limit) const

@@ -26,9 +26,9 @@ THE SOFTWARE.
 #include <array>
 
 #include "propengine.h"
+#include "mystack.h"
 #include "solvertypes.h"
 #include "time_mem.h"
-#include "hyperengine.h"
 #include "simplefile.h"
 #include "searchstats.h"
 #include "gqueuedata.h"
@@ -42,7 +42,6 @@ namespace CMSGen {
 
 class Solver;
 class SQLStats;
-class VarReplacer;
 class EGaussian;
 class DistillerLong;
 
@@ -64,7 +63,7 @@ struct VariableVariance
     double avgTrailLevelVar = 0;
 };
 
-class Searcher : public HyperEngine
+class Searcher : public PropEngine
 {
     public:
         Searcher(const SolverConf* _conf, Solver* solver, std::atomic<bool>* _must_interrupt_inter);
@@ -103,8 +102,6 @@ class Searcher : public HyperEngine
         uint64_t sumRestarts() const;
         const SearchHist& getHistory() const;
 
-        size_t hyper_bin_res_all(const bool check_for_set_values = true);
-        std::pair<size_t, size_t> remove_useless_bins(bool except_marked = false);
 
         ///Returns 0 if not inside, 1 if TRUE and 2 if FALSE
         lbool var_inside_assumptions(const uint32_t var) const
@@ -359,10 +356,6 @@ class Searcher : public HyperEngine
 
         ////////////
         // Transitive on-the-fly self-subsuming resolution
-        void   minimise_redundant_more_more(vector<Lit>& cl);
-        void   binary_based_morem_minim(vector<Lit>& cl);
-        void   cache_based_morem_minim(vector<Lit>& cl);
-        void   stamp_based_morem_minim(vector<Lit>& cl);
 
         //Variable activities
         struct VarFilter { ///Filter out vars that have been set or is not decision from heap

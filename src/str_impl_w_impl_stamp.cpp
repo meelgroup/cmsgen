@@ -136,24 +136,6 @@ void StrImplWImplStamp::strengthen_bin_with_bin(
     lits.clear();
     lits.push_back(lit);
     lits.push_back(i->lit2());
-    if (solver->conf.doStamp) {
-        timeAvailable -= 10;
-        std::pair<size_t, size_t> tmp = solver->stamp.stampBasedLitRem(lits, STAMP_RED);
-        str_impl_data.stampRem += tmp.first;
-        str_impl_data.stampRem += tmp.second;
-        assert(!lits.empty());
-        if (lits.size() == 1) {
-            str_impl_data.toEnqueue.push_back(lits[0]);
-            (*solver->drat) << add << lits[0]
-            << fin;
-
-            str_impl_data.remLitFromBin++;
-            str_impl_data.stampRem++;
-            *j++ = *i;
-            return;
-        }
-    }
-
     //If inverted, then the inverse will never be found, because
     //watches are sorted
     if (i->lit2().sign()) {

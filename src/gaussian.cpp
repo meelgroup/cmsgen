@@ -38,7 +38,6 @@ THE SOFTWARE.
 #include "propby.h"
 #include "solver.h"
 #include "time_mem.h"
-#include "varreplacer.h"
 #include "xorfinder.h"
 
 using std::cout;

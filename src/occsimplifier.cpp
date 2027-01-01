@@ -42,7 +42,6 @@ THE SOFTWARE.
 #include "clausecleaner.h"
 #include "constants.h"
 #include "solutionextender.h"
-#include "varreplacer.h"
 #include "varupdatehelper.h"
 #include "completedetachreattacher.h"
 #include "subsumestrengthen.h"
@@ -216,7 +215,7 @@ void OccSimplifier::extend_model(SolutionExtender* extender)
             continue;
         }
 
-        Lit blockedOn = solver->varReplacer->get_lit_replaced_with_outer(it->at(0, blkcls));
+        Lit blockedOn = it->at(0, blkcls);
         size_t at = 1;
         bool satisfied = false;
         lits.clear();
@@ -240,7 +239,6 @@ void OccSimplifier::extend_model(SolutionExtender* extender)
             //Building clause, "lits" is not yet valid
             } else if (!satisfied) {
                 Lit l = it->at(at, blkcls);
-                l = solver->varReplacer->get_lit_replaced_with_outer(l);
                 lits.push_back(l);
 
                 //Blocked clause can be skipped, it's satisfied
@@ -1347,7 +1345,6 @@ bool OccSimplifier::simplify(const bool _startup)
         sampling_vars_occsimp.resize(solver->nVars(), false);
         for(uint32_t outside_var: *solver->conf.sampling_vars) {
             uint32_t outer_var = solver->map_to_with_bva(outside_var);
-            outer_var = solver->varReplacer->get_var_replaced_with_outer(outer_var);
             uint32_t int_var = solver->map_outer_to_inter(outer_var);
             if (int_var < solver->nVars()) {
                 sampling_vars_occsimp[int_var] = true;
@@ -1752,7 +1749,7 @@ void OccSimplifier::remove_by_drat_recently_blocked_clauses(size_t origBlockedSi
             const Lit l = blockedClauses[i].at(at, blkcls);
             if (l == lit_Undef) {
                 if (
-                    !(lits.size() <= 2 && (solver->conf.doCache|| solver->conf.doStamp))
+                    !(lits.size() <= 2 && false)
                     //for the decision reaching we need it because otherwise we cannot prove
                     //the SAT
                     && !solver->conf.need_decisions_reaching
@@ -2051,7 +2048,7 @@ void OccSimplifier::rem_cls_from_watch_due_to_varelim(
                 //so delete explicitly
 
                 //Drat
-                if (!solver->conf.doStamp && !solver->conf.doCache) {
+                {
                    (*solver->drat) << del << lits[0] << lits[1] << fin;
                 }
             }

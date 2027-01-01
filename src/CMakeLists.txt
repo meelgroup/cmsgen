@@ -44,14 +44,11 @@ configure_file("${CMAKE_CURRENT_SOURCE_DIR}/GitSHA1.cpp.in" "${CMAKE_CURRENT_BIN
 set(cmsgen_lib_files
     cnf.cpp
     propengine.cpp
-    varreplacer.cpp
     clausecleaner.cpp
     clauseusagestats.cpp
-    prober.cpp
     occsimplifier.cpp
     subsumestrengthen.cpp
     clauseallocator.cpp
-    sccfinder.cpp
     solverconf.cpp
     distillerlong.cpp
     distillerlongwithimpl.cpp
@@ -60,12 +57,8 @@ set(cmsgen_lib_files
     completedetachreattacher.cpp
     searcher.cpp
     solver.cpp
-    implcache.cpp
-    stamp.cpp
-    hyperengine.cpp
     subsumeimplicit.cpp
     reducedb.cpp
-    intree.cpp
     searchstats.cpp
     xorfinder.cpp
     gaussian.cpp
