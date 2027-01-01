@@ -280,9 +280,6 @@ class DLL_PUBLIC SolverConf
         double   num_conflicts_of_search_inc;
         double   num_conflicts_of_search_inc_max;
         uint32_t max_num_simplify_per_solve_call;
-        string   simplify_schedule_startup;
-        string   simplify_schedule_nonstartup;
-        string   simplify_schedule_preproc;
 
         //Simplification
         int      perform_occur_based_simp;

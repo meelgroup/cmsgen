@@ -1419,168 +1419,74 @@ void Solver::handle_found_solution(const lbool status, const bool only_sampling_
     #endif
 }
 
-lbool Solver::execute_inprocess_strategy(
-    const bool startup
-    , const string& strategy
-) {
-    //std::string input = "abc,def,ghi";
-    std::istringstream ss(strategy + ", ");
-    std::string token;
-    std::string occ_strategy_tokens;
+bool Solver::must_stop_inprocessing() const
+{
+    return sumConflicts >= (uint64_t)conf.max_confl
+        || cpuTime() > conf.maxTime
+        || must_interrupt_asap()
+        || nVars() == 0
+        || !okay();
+}
 
-    while(std::getline(ss, token, ',')) {
-        if (sumConflicts >= (uint64_t)conf.max_confl
-            || cpuTime() > conf.maxTime
-            || must_interrupt_asap()
-            || nVars() == 0
-            || !okay()
-        ) {
-            break;
-        }
+template<class F>
+bool Solver::inprocess_step(const char* name, F&& step)
+{
+    if (must_stop_inprocessing()) return false;
 
-        assert(watches.get_smudged_list().empty());
-        assert(prop_at_head());
-        assert(okay());
-        check_wrong_attach();
-        #ifdef SLOW_DEBUG
-        check_stats();
-        check_no_duplicate_lits_anywhere();
-        check_assumptions_sanity();
-        #endif
+    assert(watches.get_smudged_list().empty());
+    assert(prop_at_head());
+    check_wrong_attach();
+    #ifdef SLOW_DEBUG
+    check_stats();
+    check_no_duplicate_lits_anywhere();
+    check_assumptions_sanity();
+    #endif
 
-        token = trim(token);
-        std::transform(token.begin(), token.end(), token.begin(), ::tolower);
-        if (!occ_strategy_tokens.empty() && token.substr(0,3) != "occ") {
-            if (conf.perform_occur_based_simp
-                && occsimplifier
-            ) {
-                occ_strategy_tokens = trim(occ_strategy_tokens);
-                if (conf.verbosity) {
-                    cout << "c --> Executing OCC strategy token(s): '"
-                    << occ_strategy_tokens << "'\n";
-                }
-                occsimplifier->simplify(startup, occ_strategy_tokens);
-            }
-            occ_strategy_tokens.clear();
-            if (sumConflicts >= (uint64_t)conf.max_confl
-                || cpuTime() > conf.maxTime
-                || must_interrupt_asap()
-                || nVars() == 0
-                || !ok
-            ) {
-                break;
-            }
-            #ifdef SLOW_DEBUG
-            solver->check_stats();
-            check_assumptions_sanity();
-            #endif
-        }
+    if (conf.verbosity) cout << "c --> Executing step: " << name << endl;
+    step();
+    #ifdef SLOW_DEBUG
+    check_stats();
+    #endif
+    if (!okay()) return false;
+    check_wrong_attach();
+    return true;
+}
 
-        if (conf.verbosity && token.substr(0,3) != "occ" && token != "") {
-            cout << "c --> Executing strategy token: " << token << '\n';
-        }
+lbool Solver::inprocess(const bool startup)
+{
+    const auto sub_impl = [&] {
+        return inprocess_step("sub-impl", [&] {subsumeImplicit->subsume_implicit();});
+    };
+    const auto str_impl = [&] {
+        return inprocess_step("str-impl", [&] {dist_impl_with_impl->str_impl_w_impl_stamp();});
+    };
+    const auto occ = [&] {
+        return !conf.perform_occur_based_simp
+            || inprocess_step("occ", [&] {occsimplifier->simplify(startup);});
+    };
+    const auto consolidate = [&] {
+        return inprocess_step("cl-consolidate", [&] {cl_alloc.consolidate(this, false, true);});
+    };
+    const auto sub_cls_with_bin = [&] {
+        return inprocess_step("sub-cls-with-bin", [&] {dist_long_with_impl->distill_long_with_implicit(false);});
+    };
+    const auto sub_str_cls_with_bin = [&] {
+        return inprocess_step("sub-str-cls-with-bin", [&] {dist_long_with_impl->distill_long_with_implicit(true);});
+    };
+    const auto distill_cls = [&] {
+        return inprocess_step("distill-cls", [&] {distill_long_cls->distill(false);});
+    };
 
-        if (token == "scc-vrepl") {
-            if (conf.doFindAndReplaceEqLits) {
-                varReplacer->replace_if_enough_is_found(
-                    std::floor((double)get_num_free_vars()*0.001));
-            }
-        } else if (token == "cache-clean") {
-            if (conf.doCache) {
-                implCache.clean(this);
-            }
-        } else if (token == "cache-tryboth") {
-            if (conf.doCache) {
-                implCache.tryBoth(this);
-            }
-        } else if (token == "sub-impl") {
-            //subsume BIN with BIN
-            if (conf.doStrSubImplicit) {
-                subsumeImplicit->subsume_implicit();
-            }
-        } else if (token == "intree-probe") {
-            //intree needs equivalent literals to be already replaced
-            if (conf.doIntreeProbe && conf.doFindAndReplaceEqLits) {
-                intree->intree_probe();
-            }
-        } else if (token == "probe") {
-            if (conf.doProbe)
-                prober->probe();
-        } else if (token == "sub-str-cls-with-bin") {
-            //Subsumes and strengthens long clauses with binary clauses
-            if (conf.do_distill_clauses) {
-                dist_long_with_impl->distill_long_with_implicit(true);
-            }
-        } else if (token == "sub-cls-with-bin") {
-            //Subsumes and strengthens long clauses with binary clauses
-            if (conf.do_distill_clauses) {
-                dist_long_with_impl->distill_long_with_implicit(false);
-            }
-        } else if (token == "distill-cls") {
-            //Enqueues literals in long + tri clauses two-by-two and propagates
-            if (conf.do_distill_clauses) {
-                distill_long_cls->distill(false);
-            }
-        } else if (token == "str-impl") {
-            //Strengthens BIN&TRI with BIN&TRI
-            if (conf.doStrSubImplicit) {
-                dist_impl_with_impl->str_impl_w_impl_stamp();
-            }
-        } else if (token == "check-cache-size") {
-            //Delete and disable cache if too large
-            if (conf.doCache) {
-                const size_t memUsedMB = implCache.mem_used()/(1024UL*1024UL);
-                if (memUsedMB > conf.maxCacheSizeMB) {
-                    if (conf.verbosity) {
-                        cout
-                        << "c Turning off cache, memory used, "
-                        << memUsedMB << " MB"
-                        << " is over limit of " << conf.maxCacheSizeMB  << " MB"
-                        << endl;
-                    }
-                    implCache.free();
-                    conf.doCache = false;
-                }
-            }
-        } else if (token == "cl-consolidate") {
-            cl_alloc.consolidate(this, false, true);
-        } else if (token == "renumber" || token == "must-renumber") {
-            if (conf.doRenumberVars) {
-                //Clean cache before renumber -- very important, otherwise
-                //we will be left with lits inside the cache that are out-of-bounds
-                if (conf.doCache) {
-                    bool setSomething = true;
-                    while(setSomething) {
-                        if (!implCache.clean(this, &setSomething))
-                            return l_False;
-                    }
-                }
-
-                if (!renumber_variables(token == "must-renumber" || conf.must_renumber)) {
-                    return l_False;
-                }
-            }
-        } else if (token == "") {
-            //Nothing, just an empty comma, ignore
-        } else if (token.substr(0,3) == "occ") {
-            occ_strategy_tokens += token + ", ";
-            //cout << "occ_strategy_tokens now: " << occ_strategy_tokens  << endl;
-        } else {
-            cout << "ERROR: strategy '" << token << "' not recognised!" << endl;
-            exit(-1);
-        }
-
-        #ifdef SLOW_DEBUG
-        check_stats();
-        #endif
-
-        if (!ok) {
-            return l_False;
-        }
-        check_wrong_attach();
+    if (startup) {
+        (void)(sub_impl() && occ() && consolidate() && sub_cls_with_bin());
+    } else {
+        (void)(sub_impl() && sub_str_cls_with_bin() && distill_cls()
+            && sub_impl() && str_impl() && sub_impl()
+            && occ() && consolidate()
+            && str_impl() && sub_str_cls_with_bin() && distill_cls());
     }
 
-    return ok ? l_Undef : l_False;
+    return okay() ? l_Undef : l_False;
 }
 
 /**
@@ -1616,12 +1522,7 @@ lbool Solver::simplify_problem(const bool startup)
         << endl;
     }
 
-    lbool ret;
-    if (startup) {
-        ret = execute_inprocess_strategy(startup, conf.simplify_schedule_startup);
-    } else {
-        ret = execute_inprocess_strategy(startup, conf.simplify_schedule_nonstartup);
-    }
+    const lbool ret = inprocess(startup);
 
     //Free unused watch memory
     free_unused_watches();

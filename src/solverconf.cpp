@@ -177,47 +177,6 @@ DLL_PUBLIC SolverConf::SolverConf() :
         , num_conflicts_of_search_inc(1.4)
         , num_conflicts_of_search_inc_max(10)
         , max_num_simplify_per_solve_call(25)
-        , simplify_schedule_startup(
-            "sub-impl,"
-            "occ-backw-sub-str, occ-clean-implicit, occ-bve,"
-            "occ-ternary-res, occ-backw-sub-str, occ-xor, "
-            "cl-consolidate," //consolidate after OCC
-            "scc-vrepl,"
-            "sub-cls-with-bin,"
-        )
-
-        //validated with run 8114195.wlm01
-        , simplify_schedule_nonstartup(
-            "scc-vrepl,"
-            "cache-clean,cache-tryboth,"
-            "sub-impl,"
-            "intree-probe,probe,"
-            "sub-str-cls-with-bin,distill-cls,"
-            "scc-vrepl,sub-impl,str-impl,sub-impl,"
-            //occurrence based
-            "occ-backw-sub-str,occ-clean-implicit,occ-bve,"//occ-gates,"
-            "occ-bva,occ-ternary-res,occ-xor,"
-            //consolidate after OCC
-            "cl-consolidate,"
-            //strengthen again
-            "str-impl,cache-clean,sub-str-cls-with-bin,distill-cls,"
-            "scc-vrepl,check-cache-size,"
-            //renumber then it's time for SLS
-            "renumber"
-        )
-        , simplify_schedule_preproc(
-            "scc-vrepl, cache-clean, cache-tryboth,"
-            "sub-impl,"
-            "sub-str-cls-with-bin, distill-cls, scc-vrepl, sub-impl,"
-            "occ-backw-sub-str, occ-clean-implicit, occ-bve, occ-bva,"
-            "occ-ternary-res, occ-xor,"
-            //"occ-gates,"
-            "cl-consolidate," //consolidate after OCC
-            "str-impl, cache-clean, sub-str-cls-with-bin, distill-cls, scc-vrepl, sub-impl,"
-            "str-impl, sub-impl, sub-str-cls-with-bin,"
-            "intree-probe, probe,"
-            "must-renumber"
-        )
 
         //Occur based simplification
         , perform_occur_based_simp(true)

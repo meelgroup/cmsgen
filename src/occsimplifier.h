@@ -205,7 +205,7 @@ public:
     ~OccSimplifier();
 
     //Called from main
-    bool simplify(const bool _startup, const std::string schedule);
+    bool simplify(const bool _startup);
     void new_var(const uint32_t orig_outer);
     void new_vars(const size_t n);
     void save_on_var_memory();
@@ -284,7 +284,8 @@ private:
     SubsumeStrengthen* sub_str;
     bool startup = false;
     bool backward_sub_str();
-    bool execute_simplifier_strategy(const string& strategy);
+    bool prepare_step();
+    void run_steps();
 
     //Ternary resolution
     bool perform_ternary(Clause* cl, ClOffset offs);

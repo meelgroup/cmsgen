@@ -317,7 +317,9 @@ class Solver : public Searcher
         void print_full_restart_stat(const double cpu_time, const double cpu_time_total) const;
 
         lbool simplify_problem(const bool startup);
-        lbool execute_inprocess_strategy(const bool startup, const string& strategy);
+        bool must_stop_inprocessing() const;
+        template<class F> bool inprocess_step(const char* name, F&& step);
+        lbool inprocess(const bool startup);
         SolveStats solveStats;
         void check_minimization_effectiveness(lbool status);
         void check_recursive_minimization_effectiveness(const lbool status);

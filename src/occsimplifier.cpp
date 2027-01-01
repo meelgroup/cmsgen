@@ -1239,107 +1239,48 @@ void OccSimplifier::sort_occurs_and_set_abst()
     }
 }
 
-bool OccSimplifier::execute_simplifier_strategy(const string& strategy)
+bool OccSimplifier::prepare_step()
 {
-    std::istringstream ss(strategy);
-    std::string token;
-
-    while(std::getline(ss, token, ',')) {
-        if (cpuTime() > solver->conf.maxTime
-            || solver->must_interrupt_asap()
-            || solver->nVars() == 0
-            || !solver->ok
-        ) {
-            return solver->okay();
-        }
-
-        #ifdef SLOW_DEBUG
-        solver->check_implicit_stats(true);
-        solver->check_assumptions_sanity();
-        #endif
-        if (!solver->propagate_occur()) {
-            solver->ok = false;
-            return false;
-        }
-        set_limits();
-
-        token = trim(token);
-        std::transform(token.begin(), token.end(), token.begin(), ::tolower);
-        if (token != "" && solver->conf.verbosity) {
-            cout << "c --> Executing OCC strategy token: " << token << '\n';
-        }
-        if (token == "occ-backw-sub-str") {
-            backward_sub_str();
-        } else if (token == "occ-ternary-res") {
-            if (solver->conf.doTernary) {
-                ternary_res();
-            }
-        } else if (token == "occ-xor") {
-            if (solver->conf.doFindXors) {
-                XorFinder finder(this, solver);
-                finder.find_xors();
-                vector<Xor> xors = finder.xors;
-                if (!finder.xor_together_xors(xors))
-                    return false;
-
-                vector<Lit> out_changed_occur;
-                solver->ok = finder.add_new_truths_from_xors(xors, &out_changed_occur);
-                if (!solver->ok)
-                    return false;
-
-                finder.add_xors_to_solver();
-
-                //these may have changed, recalculating occur
-                for(Lit lit: out_changed_occur) {
-                    n_occurs[lit.toInt()] = calc_occ_data(lit);
-                    n_occurs[(~lit).toInt()] = calc_occ_data(~lit);
-                }
-                runStats.xorTime += finder.get_stats().findTime;
-            } else {
-                //TODO this is something VERY fishy
-                if (solver->conf.verbosity) {
-                    cout << "c [occ-xor] simulating occ-xor with occur mangling and clause mark cleaning -- TODO very fishy" << endl;
-                }
-                sort_occurs_and_set_abst();
-                for(ClOffset offset: clauses) {
-                    Clause* cl = solver->cl_alloc.ptr(offset);
-                    cl->stats.marked_clause = false;
-                }
-            }
-        } else if (token == "occ-clean-implicit") {
-            //BUG TODO
-            //solver->clauseCleaner->clean_implicit_clauses();
-        } else if (token == "occ-bve") {
-            if (solver->conf.doVarElim && solver->conf.do_empty_varelim) {
-                solver->xor_clauses_updated = true;
-                solver->xorclauses.clear();
-                #ifdef USE_GAUSS
-                solver->clear_gauss_matrices();
-                #endif
-
-                eliminate_empty_resolvent_vars();
-                eliminate_vars();
-            }
-        } else if (token == "") {
-            //nothing, ignore empty token
-        } else {
-             cout << "ERROR: occur strategy '" << token << "' not recognised!" << endl;
-            exit(-1);
-        }
-
-#ifdef CHECK_N_OCCUR
-        check_n_occur();
-#endif //CHECK_N_OCCUR
-    }
-
-    if (solver->okay() &&
-        !solver->propagate_occur()
+    if (cpuTime() > solver->conf.maxTime
+        || solver->must_interrupt_asap()
+        || solver->nVars() == 0
+        || !solver->ok
     ) {
-        solver->ok = false;
         return false;
     }
 
-    return solver->okay();
+    #ifdef SLOW_DEBUG
+    solver->check_implicit_stats(true);
+    solver->check_assumptions_sanity();
+    #endif
+    if (!solver->propagate_occur()) {
+        solver->ok = false;
+        return false;
+    }
+    set_limits();
+    return true;
+}
+
+void OccSimplifier::run_steps()
+{
+    const int num_sub_str = startup ? 2 : 1;
+    for(int i = 0; i < num_sub_str; i++) {
+        if (!prepare_step()) return;
+        backward_sub_str();
+        #ifdef CHECK_N_OCCUR
+        check_n_occur();
+        #endif
+    }
+
+    //TODO this is something VERY fishy: samples depend on it
+    if (!prepare_step()) return;
+    sort_occurs_and_set_abst();
+    for(ClOffset offset: clauses) {
+        Clause* cl = solver->cl_alloc.ptr(offset);
+        cl->stats.marked_clause = false;
+    }
+
+    if (!solver->propagate_occur()) solver->ok = false;
 }
 
 bool OccSimplifier::setup()
@@ -1386,7 +1327,7 @@ bool OccSimplifier::setup()
     return solver->okay();
 }
 
-bool OccSimplifier::simplify(const bool _startup, const std::string schedule)
+bool OccSimplifier::simplify(const bool _startup)
 {
     #ifdef DEBUG_MARKED_CLAUSE
     assert(solver->no_marked_clauses());
@@ -1416,7 +1357,7 @@ bool OccSimplifier::simplify(const bool _startup, const std::string schedule)
         sampling_vars_occsimp.shrink_to_fit();
     }
 
-    execute_simplifier_strategy(schedule);
+    run_steps();
 
     remove_by_drat_recently_blocked_clauses(origBlockedSize);
     finishUp(origTrailSize);
